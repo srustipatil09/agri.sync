@@ -172,6 +172,21 @@ export default function App() {
           {active === 'prediction' && (
             <>
               <div className="market-tabs">{mockMarkets.map((item) => <button key={item.name} className={`market-tab ${selectedMarket === item.name ? 'market-tab-active' : ''}`} onClick={() => setSelectedMarket(item.name)}>{item.name}</button>)}</div>
+              <div className="alert-banner"><strong>{forecast.freshness.status} forecast baseline</strong><span className="block">Latest mock observation: {forecast.freshness.latestObservationDate} · {forecast.freshness.ageDays} day(s) old · {forecast.leakageGuard}</span></div>
+              <section className="panel overflow-x-auto">
+                <div className="section-heading"><div><ScreenLabel>Historical / Forecast / Manual</ScreenLabel><h2>Market-by-market risk and mismatch</h2></div></div>
+                <table className="data-table">
+                  <thead><tr><th>Market</th><th>Mock supply</th><th>Demand</th><th>Gap</th><th>Alert</th><th>7-day trend</th><th>Provenance</th></tr></thead>
+                  <tbody>{mockMarkets.map((item) => {
+                    const itemForecast = generateSevenDayForecast(item)
+                    const itemTrend = calculateSevenDayTrend(item.historicalPrices, itemForecast.prices.value)
+                    const itemDemand = selectedMarket === item.name && demand !== null ? demand : item.demand.value
+                    const itemBalance = calculateSupplyDemand(item.externalSupply.value + item.latestArrival.value, itemDemand, selectedMarket === item.name && demand !== null ? 'Manual' : 'Simulated')
+                    const demandBadge = selectedMarket === item.name && demand !== null ? 'Manual' : 'Simulated'
+                    return <tr key={item.name}><td>{item.name}</td><td>{itemBalance.supply} T</td><td>{itemDemand} T</td><td>{itemBalance.gap > 0 ? `+${itemBalance.gap}` : itemBalance.gap} T</td><td>{itemBalance.status}</td><td>{itemTrend.deltaPercent === null ? 'Unavailable' : `${itemTrend.direction} ${itemTrend.deltaPercent}%`}</td><td><span className="status-confirmed">Historical</span> <span className="status-pending">Forecast</span> <span className="status-pending">{demandBadge}</span></td></tr>
+                  })}</tbody>
+                </table>
+              </section>
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
                 <section className="panel xl:col-span-2"><div className="section-heading"><div><ScreenLabel>Forecast</ScreenLabel><h2>Seven-day mock price range</h2></div><strong className="font-mono">₹{forecast.prices.value[0]?.toFixed(2) ?? '—'}–₹{forecast.prices.value[6]?.toFixed(2) ?? '—'}</strong></div><PriceChart values={forecast.prices.value} forecast /><div className="mt-3 overflow-x-auto"><table className="data-table"><thead><tr><th>Date</th><th>Mock price</th><th>Mock arrival</th></tr></thead><tbody>{forecast.points.map((point) => <tr key={point.date}><td>{point.date}</td><td>₹{point.price.value.toFixed(2)} /kg</td><td>{point.arrival.value} T</td></tr>)}</tbody></table></div></section>
                 <section className="panel"><ScreenLabel>Risk</ScreenLabel><h2 className="mt-3">{riskStatus} mock risk</h2><p className="mt-2 text-sm text-light-outline">High ≥20%, Moderate ≥10%, Low below 10%. Illustrative, not calibrated.</p><div className="mt-4 alert-banner"><strong>{trend.direction}</strong><span className="block">{trend.deltaPercent === null ? 'Trend unavailable' : `${trend.deltaPercent}% seven-day average delta`}</span></div></section>

@@ -19,6 +19,7 @@ export interface Market {
   transportCost: ProvenancedValue<number>
   historicalPrices: number[]
   historicalArrivals: number[]
+  latestObservationDate: string
   forecastPrices: ProvenancedValue<number[]>
   forecastArrivals: ProvenancedValue<number[]>
 }

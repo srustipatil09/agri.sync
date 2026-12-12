@@ -12,7 +12,11 @@ import {
   classifyOversaturation,
   validateManualOverride,
 } from '../src/utils/calculations.ts'
-import { generateSevenDayForecast } from '../src/utils/forecastEngine.ts'
+import {
+  assessForecastFreshness,
+  generateAntiLeakageForecast,
+  generateSevenDayForecast,
+} from '../src/utils/forecastEngine.ts'
 
 test('supply-demand balance distinguishes surplus, shortage, and balance', () => {
   assert.deepEqual(
@@ -112,4 +116,46 @@ test('manual override rejects blank, negative, infinite, and accepts finite non-
   assert.equal(validateManualOverride('Infinity').valid, false)
   assert.equal(validateManualOverride('120.5').valid, true)
   assert.equal(validateManualOverride('120.5').value, 120.5)
+})
+
+test('risk thresholds use exact Low, Moderate, and High boundaries', () => {
+  assert.equal(classifyRisk(100, [109.99]), 'Low')
+  assert.equal(classifyRisk(100, [110]), 'Moderate')
+  assert.equal(classifyRisk(100, [119.99]), 'Moderate')
+  assert.equal(classifyRisk(100, [120]), 'High')
+  assert.equal(classifyRisk(100, [80.01]), 'Moderate')
+  assert.equal(classifyRisk(100, [80]), 'High')
+  assert.equal(classifyRisk(100, [NaN]), 'Unavailable')
+  assert.equal(classifyRisk(Number.NaN, [100]), 'Unavailable')
+})
+
+test('zero and equal supply-demand edges remain deterministic', () => {
+  assert.equal(calculateSupplyDemand(0, 0, 'Manual').status, 'Balanced')
+  assert.equal(calculateSupplyDemand(0, 100, 'Manual').shortage, 100)
+  assert.equal(calculateSupplyDemand(100, 0, 'Manual').surplus, 100)
+  assert.equal(calculateSupplyDemand(-1, 100, 'Manual').status, 'Unavailable')
+  assert.equal(calculateSupplyDemand(100, null, 'Manual').status, 'Unavailable')
+})
+
+test('forecast freshness distinguishes fresh, stale, and impossible dates', () => {
+  assert.equal(assessForecastFreshness('2026-12-12', '2026-12-12').status, 'Fresh')
+  assert.equal(assessForecastFreshness('2026-12-12', '2026-12-19').status, 'Fresh')
+  assert.equal(assessForecastFreshness('2026-12-12', '2026-12-20').status, 'Stale')
+  assert.equal(assessForecastFreshness('2026-12-20', '2026-12-12').status, 'Unavailable')
+})
+
+test('anti-leakage forecast consumes only points at or before cutoff', () => {
+  const priorOnly = generateAntiLeakageForecast(
+    [20, 21, 22, 999],
+    [40, 41, 42, 999],
+    3,
+  )
+  assert.equal(priorOnly.prices.length, 7)
+  assert.equal(priorOnly.arrivals.length, 7)
+  assert.ok(priorOnly.prices.every((value) => value !== 999))
+  assert.ok(priorOnly.arrivals.every((value) => value !== 999))
+  assert.throws(
+    () => generateAntiLeakageForecast([20, 21], [40, 41], 3),
+    /Invalid historical cutoff/,
+  )
 })
