@@ -1,0 +1,54 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { font-synthesis: none; text-rendering: optimizeLegibility; }
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; min-height: 100vh; }
+button, input { font: inherit; }
+button:focus-visible, input:focus-visible { outline: 2px solid #2E7D32; outline-offset: 2px; }
+
+.icon-button { width: 40px; height: 40px; border-radius: 8px; display: grid; place-items: center; border: 1px solid transparent; }
+.icon-button:hover { background: #E4EAE3; border-color: #BFCABA; }
+.nav-item { width: 100%; min-height: 44px; display: flex; align-items: center; gap: 12px; border-radius: 8px; padding: 10px 12px; text-align: left; color: #40493D; transition: 120ms ease-out; }
+.nav-item:hover { background: #E4EAE3; }
+.nav-item-active { background: #2E7D32; color: #FFF8E1; }
+.nav-item-active:hover { background: #0D631B; color: white; }
+.secondary-button { min-height: 40px; border: 1px solid #BFCABA; border-radius: 8px; background: #E4EAE3; color: #171D19; padding: 8px 16px; font-weight: 600; transition: 120ms ease-out; }
+.secondary-button:hover { border-color: #2E7D32; }
+.confirm-button { border-radius: 8px; background: #2E7D32; color: #FFF8E1; padding: 4px 16px; min-height: 32px; font-size: 12px; font-weight: 600; }
+.confirm-button:disabled { opacity: .4; cursor: not-allowed; }
+.cancel-button { border-radius: 8px; background: #FFDAD6; color: #93000A; border: 1px solid rgba(186,26,26,.4); padding: 4px 16px; min-height: 32px; font-size: 12px; font-weight: 600; }
+.market-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.market-tab { border: 1px solid #BFCABA; background: #E4EAE3; color: #40493D; border-radius: 9999px; padding: 8px 16px; font-size: 12px; font-weight: 600; }
+.market-tab-active { background: #2E7D32; color: #FFF8E1; border-color: #2E7D32; }
+.panel { background: white; border: 1px solid #BFCABA; border-radius: 12px; padding: 24px; }
+.section-heading { display: flex; align-items: start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+.section-heading h2, .panel h2 { font-family: "Plus Jakarta Sans", system-ui, sans-serif; font-size: 18px; font-weight: 700; margin-top: 8px; }
+.metric-card { background: white; border: 1px solid #BFCABA; border-radius: 12px; padding: 24px; display: flex; flex-direction: column; }
+.metric-card p { color: #40493D; font-size: 14px; }
+.metric-card strong { font-family: "Red Hat Mono", monospace; font-size: 28px; margin: 8px 0; }
+.metric-card strong small { font-size: 14px; }
+.metric-card span { color: #707A6C; font-size: 12px; }
+.data-table { width: 100%; border-collapse: collapse; margin-top: 16px; font-size: 14px; }
+.data-table th, .data-table td { border-bottom: 1px solid #DBE6D5; padding: 8px 16px; text-align: left; }
+.data-table th { background: #E4EAE3; font-size: 12px; }
+.data-table td { white-space: nowrap; }
+.data-table tbody tr:hover { background: rgba(228,234,227,.5); }
+.form-label { display: block; color: #40493D; font-size: 14px; font-weight: 600; }
+.text-input { width: min(100%, 420px); display: block; border: 1px solid #BFCABA; border-radius: 8px; background: #EFF5EE; color: #171D19; padding: 8px 16px; }
+.text-input:focus { border-color: #2E7D32; }
+.mismatch { display: flex; justify-content: space-between; align-items: center; max-width: 420px; border-radius: 12px; background: #E9EFE9; padding: 16px; }
+.mismatch strong { font-family: "Red Hat Mono", monospace; }
+.mismatch-surplus { background: #BDEFBE; color: #0D631B; }
+.mismatch-shortage { background: #FFDDB8; color: #855300; }
+.status-confirmed, .status-pending { border-radius: 9999px; padding: 4px 8px; font-size: 12px; font-weight: 600; }
+.status-confirmed { background: #BDEFBE; color: #0D631B; }
+.status-pending { background: #FFDDB8; color: #2A1700; }
+.scenario-card { background: white; border: 1px solid #BFCABA; border-radius: 12px; padding: 24px; }
+.scenario-card h2 { font-family: "Plus Jakarta Sans", system-ui, sans-serif; font-weight: 700; }
+.scenario-card strong { display: block; font-family: "Red Hat Mono", monospace; font-size: 20px; margin: 12px 0 4px; }
+.scenario-card p { color: #707A6C; font-size: 12px; }
+.scenario-card div { margin-top: 16px; border-top: 1px solid #DBE6D5; padding-top: 12px; font-size: 14px; }
+.scenario-coordinated { border-color: #2E7D32; background: #EFF5EE; }
+.alert-banner { border: 1px solid #BFCABA; border-left: 4px solid #2E7D32; background: #EFF5EE; border-radius: 12px; padding: 12px 16px; font-size: 14px; }
