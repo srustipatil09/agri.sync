@@ -28,11 +28,22 @@ const navItems: { id: ScreenId; label: string; icon: string }[] = [
   { id: 'advisory', label: 'Advisory Summary', icon: 'M14 2H6a2 2 0 0 0-2 2v16h16V8zm0 0v6h6M8 13h8M8 17h8' },
 ]
 
+const screenSubtitles: Record<ScreenId, string> = {
+  market: 'Compare the selected market, recent mock prices, arrivals, and remaining demand.',
+  prediction: 'Review seven-day mock forecasts, risk, and your demand estimate.',
+  allocation: 'Confirm or revise coordinated tonnes and keep market capacity in bounds.',
+  simulator: 'Compare conventional, independent, and coordinated selling scenarios.',
+  advisory: 'See the current commitment, market, risk, and unresolved produce for each group.',
+}
+
 function Icon({ path, size = 20 }: { path: string; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={path} /></svg>
 }
 
 function PriceChart({ values, forecast = false }: { values: number[]; forecast?: boolean }) {
+  if (values.length === 0) {
+    return <div className="alert-banner" role="status">Forecast unavailable: insufficient mock historical baseline.</div>
+  }
   const min = Math.min(...values) - 1
   const max = Math.max(...values) + 1
   const points = values.map((value, index) => `${index * (280 / Math.max(1, values.length - 1)) + 10},${110 - ((value - min) / (max - min)) * 92}`).join(' ')
@@ -69,6 +80,7 @@ export default function App() {
   const [supply, setSupply] = useState(100)
   const [revisionQuantities, setRevisionQuantities] = useState<Record<string, number>>({})
   const [notice, setNotice] = useState('')
+  const [workflowExpanded, setWorkflowExpanded] = useState(true)
 
   const market = mockMarkets.find((item) => item.name === selectedMarket)!
   const marketRemaining = market.demand.value - market.externalSupply.value
@@ -146,6 +158,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-cream text-light-on-surface font-sans">
+      <a className="skip-link" href="#main-content">Skip to main content</a>
       {drawerOpen && <button className="fixed inset-0 bg-black/30 z-40 lg:hidden" aria-label="Close navigation" onClick={() => setDrawerOpen(false)} />}
       <aside className={`fixed inset-y-0 left-0 z-50 w-64 bg-light-surface-low border-r border-light-outline-variant p-4 flex flex-col transition-transform duration-200 ${drawerOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 lg:min-h-[1024px]`}>
         <div className="flex items-center justify-between px-2 pb-6">
@@ -153,26 +166,40 @@ export default function App() {
           <button className="icon-button lg:hidden" onClick={() => setDrawerOpen(false)} aria-label="Close navigation">×</button>
         </div>
         <nav className="space-y-1" aria-label="Primary">
-          {navItems.map((item) => <button key={item.id} className={`nav-item ${active === item.id ? 'nav-item-active' : ''}`} onClick={() => navigate(item.id)}><Icon path={item.icon} /><span>{item.label}</span></button>)}
+          {navItems.map((item) => <button key={item.id} className={`nav-item ${active === item.id ? 'nav-item-active' : ''}`} onClick={() => navigate(item.id)} aria-current={active === item.id ? 'page' : undefined} aria-label={`Open ${item.label}`}><Icon path={item.icon} /><span>{item.label}</span></button>)}
         </nav>
         <div className="mt-auto">
-          <button className="secondary-button w-full" onClick={resetGlobal}>Reset Demo State</button>
+          <button className="secondary-button w-full" onClick={resetGlobal} aria-label="Reset all demo state to baseline">Reset Demo State</button>
           <p className="mt-3 text-xs text-light-outline leading-relaxed">Mock session. Refresh or close may discard changes.</p>
         </div>
       </aside>
 
-      <main className="lg:ml-64 p-4 lg:p-8">
-        <Header title={navItems.find((item) => item.id === active)!.label} subtitle="Mock data session" onMenu={() => setDrawerOpen(true)} />
+      <main id="main-content" className="lg:ml-64 p-4 lg:p-8">
+        <Header title={navItems.find((item) => item.id === active)!.label} subtitle={screenSubtitles[active]} onMenu={() => setDrawerOpen(true)} />
         <div className="max-w-[1152px] mx-auto flex flex-col gap-6">
+          <section className="panel onboarding-panel" aria-labelledby="workflow-heading">
+            <button className="workflow-toggle" aria-expanded={workflowExpanded} aria-controls="workflow-steps" onClick={() => setWorkflowExpanded((expanded) => !expanded)}>
+              <span id="workflow-heading">How KrishiMitra Works (4-Step Workflow)</span>
+              <span aria-hidden="true">{workflowExpanded ? '−' : '+'}</span>
+            </button>
+            {workflowExpanded && (
+              <ol id="workflow-steps" className="workflow-grid">
+                <li><strong>1. Compare</strong><span>See market prices and mock arrivals.</span></li>
+                <li><strong>2. Forecast</strong><span>Review seven-day trends and risk.</span></li>
+                <li><strong>3. Coordinate</strong><span>Allocate and confirm group tonnes.</span></li>
+                <li><strong>4. Decide</strong><span>Compare scenarios and review advisory.</span></li>
+              </ol>
+            )}
+          </section>
           <div className="hidden lg:flex items-end justify-between">
-            <div><p className="text-sm text-light-outline">Mock operational session</p><h1 className="font-heading text-3xl font-bold">{navItems.find((item) => item.id === active)!.label}</h1></div>
+            <div><p className="text-sm text-light-outline">{screenSubtitles[active]}</p><h1 className="font-heading text-3xl font-bold">{navItems.find((item) => item.id === active)!.label}</h1></div>
             <div className="flex gap-2"><ScreenLabel>{riskStatus} mock risk</ScreenLabel><ScreenLabel>Mock fixture</ScreenLabel></div>
           </div>
           {notice && <div className="alert-banner" role="status">{notice}</div>}
 
           {active === 'market' && (
             <>
-              <div className="market-tabs">{mockMarkets.map((item) => <button key={item.name} className={`market-tab ${selectedMarket === item.name ? 'market-tab-active' : ''}`} onClick={() => setSelectedMarket(item.name)}>{item.name}</button>)}</div>
+              <div className="market-tabs" role="tablist" aria-label="Select mock market">{mockMarkets.map((item) => <button key={item.name} role="tab" aria-selected={selectedMarket === item.name} className={`market-tab ${selectedMarket === item.name ? 'market-tab-active' : ''}`} onClick={() => setSelectedMarket(item.name)}>{item.name}</button>)}</div>
               <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <article className="metric-card"><p>Latest mock price</p><strong>₹{market.latestPrice.value.toFixed(2)}<small>/kg</small></strong><span>Illustrative · tomato</span></article>
                 <article className="metric-card"><p>Mock arrivals</p><strong>{market.latestArrival.value} T</strong><span>Operational fixture</span></article>
@@ -192,7 +219,7 @@ export default function App() {
 
           {active === 'prediction' && (
             <>
-              <div className="market-tabs">{mockMarkets.map((item) => <button key={item.name} className={`market-tab ${selectedMarket === item.name ? 'market-tab-active' : ''}`} onClick={() => setSelectedMarket(item.name)}>{item.name}</button>)}</div>
+              <div className="market-tabs" role="tablist" aria-label="Select forecast market">{mockMarkets.map((item) => <button key={item.name} role="tab" aria-selected={selectedMarket === item.name} className={`market-tab ${selectedMarket === item.name ? 'market-tab-active' : ''}`} onClick={() => setSelectedMarket(item.name)}>{item.name}</button>)}</div>
               <div className="alert-banner"><strong>{forecast.freshness.status} forecast baseline</strong><span className="block">Latest mock observation: {forecast.freshness.latestObservationDate} · {forecast.freshness.ageDays} day(s) old · {forecast.leakageGuard}</span></div>
               <section className="panel overflow-x-auto">
                 <div className="section-heading"><div><ScreenLabel>Historical / Forecast / Manual</ScreenLabel><h2>Market-by-market risk and mismatch</h2></div></div>
@@ -214,7 +241,7 @@ export default function App() {
               </div>
               <section className="panel">
                 <div className="section-heading"><div><ScreenLabel>Manual estimate</ScreenLabel><h2>Supply-demand mismatch</h2></div></div>
-                <label className="form-label">Estimated demand (tonnes)<input className="text-input mt-2" type="number" min="0" step="0.1" value={demandInput} onChange={(event) => {
+                <label className="form-label">Estimated demand (tonnes)<input className="text-input mt-2" type="number" min="0" step="0.1" aria-label="Estimated demand in tonnes" aria-invalid={demandError ? true : undefined} value={demandInput} onChange={(event) => {
                   const nextInput = event.target.value
                   setDemandInput(nextInput)
                   const result = validateManualOverride(nextInput)
@@ -256,7 +283,7 @@ export default function App() {
           {active === 'simulator' && (
             <>
               <div className="alert-banner"><strong>{classifyOversaturation(market.externalSupply.value + market.latestArrival.value, demand)} · {riskStatus} mock risk</strong><span className="block">Dynamic scenario state; no causal price-response model.</span></div>
-              <section className="panel"><div className="section-heading"><div><ScreenLabel>Simulated only</ScreenLabel><h2>Participating supply</h2></div><button className="secondary-button" onClick={() => setSupply(100)}>Reset Supply</button></div><label className="form-label">Available supply (tonnes)<input className="text-input mt-2" type="range" min="0" max="150" value={supply} onChange={(event) => setSupply(Number(event.target.value))} /><strong className="font-mono block mt-2">{supply} T</strong></label></section>
+              <section className="panel"><div className="section-heading"><div><ScreenLabel>Simulated only</ScreenLabel><h2>Participating supply</h2></div><button className="secondary-button" onClick={() => setSupply(100)} aria-label="Reset simulated participating supply to 100 tonnes">Reset Supply</button></div><label className="form-label">Available supply (tonnes)<input className="text-input mt-2" type="range" min="0" max="150" aria-label="Simulated participating supply tonnes" value={supply} onChange={(event) => setSupply(Number(event.target.value))} /><strong className="font-mono block mt-2">{supply} T</strong></label></section>
               <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {simulatorScenarios.map((scenario) => <article className={`scenario-card ${scenario.name === 'KrishiMitra' ? 'scenario-coordinated' : ''}`} key={scenario.name}><h2>{scenario.name}</h2><strong>₹{Math.round(scenario.netRevenue).toLocaleString('en-IN')}</strong><p>Simulated net revenue</p><div>{scenario.name === 'KrishiMitra' ? `Unallocated: ${scenario.unallocated} T` : `Unsold: ${scenario.unsold} T`}</div></article>)}
               </section>

@@ -266,3 +266,45 @@ test('global reset restores demand, supply, commitments, revisions, and market',
   assert.ok(baseline.groups.every((group) => group.status === 'Pending'))
   assert.ok(baseline.groups.every((group) => group.confirmedMarket === undefined))
 })
+
+test('simulator default metrics cover conventional, prediction-only, and coordinated parity', () => {
+  const state = {
+    participatingSupply: 100,
+    resetSupply: 100,
+    demand: 230,
+    externalSupplyByMarket: { Bengaluru: 60, Mysuru: 45, Hubballi: 25 },
+    provenance: 'Simulated',
+  }
+  const scenarios = calculateSimulator(state, mockMarkets, mockGroups)
+  const conventional = scenarios.find((item) => item.name === 'Conventional')
+  const prediction = scenarios.find((item) => item.name === 'Prediction-only')
+  const coordinated = scenarios.find((item) => item.name === 'KrishiMitra')
+
+  assert.deepEqual(conventional.marketSplits, { Bengaluru: 45, Mysuru: 30, Hubballi: 25 })
+  assert.deepEqual(prediction.marketSplits, { Bengaluru: 100, Mysuru: 0, Hubballi: 0 })
+  assert.deepEqual(coordinated.marketSplits, { Bengaluru: 40, Mysuru: 35, Hubballi: 25 })
+  assert.equal(conventional.fulfilment, 95)
+  assert.equal(prediction.fulfilment, 40)
+  assert.equal(coordinated.fulfilment, 100)
+  assert.equal(coordinated.surplus + coordinated.shortage, 0)
+})
+
+test('fractional quantity conservation and zero remaining demand remain bounded', () => {
+  const fractional = validateQuantityConservation(
+    12.5,
+    { Bengaluru: 4.25, Mysuru: 3.75, Hubballi: 2.5 },
+    2,
+  )
+  assert.equal(fractional.valid, true)
+  assert.equal(fractional.remainder, 0)
+
+  const zeroRemaining = calculateSupplyDemand(60, 60, 'Manual')
+  assert.equal(zeroRemaining.status, 'Balanced')
+  assert.equal(zeroRemaining.gap, 0)
+
+  const marketState = calculateCapacityUtilization(mockMarkets, [])
+  assert.ok(marketState.every((market) =>
+    market.remainingCapacity >= 0
+    && market.remainingCapacity <= market.initialCapacity
+  ))
+})

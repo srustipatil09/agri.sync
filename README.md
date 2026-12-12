@@ -26,3 +26,35 @@ PRD.md is immutable source of truth. DESIGN_SYSTEM.md locks Stitch visuals; TECH
 
 ## Demo
 Open Market Intelligence → Prediction and Risk → Collective Allocation → Impact Simulator → Advisory Summary. Show real historical provenance and calculated forecasts, then explicitly simulated allocation and impact. Reset before each rehearsal. See TESTING.md for timings.
+
+## Judge & Reviewer Quickstart
+
+### Farmer problem
+KrishiMitra helps FPO representatives compare mock tomato market prices and arrivals, understand potential supply-demand mismatches, coordinate anonymous group selling commitments, compare simulated selling scenarios, and review an advisory.
+
+### Five-screen architecture
+1. **Market Intelligence** — market comparison and mock historical trends.
+2. **Prediction & Risk** — deterministic seven-day mock forecasts, freshness, risk, and demand override.
+3. **Collective Allocation** — shared commitment, revision, cancellation, split, and capacity state.
+4. **Impact Simulator** — conventional, highest-price, and coordinated simulated comparisons.
+5. **Advisory Summary** — current group recommendations and unresolved produce.
+
+### Provenance and limitations
+The current build uses clearly labelled mock fixtures. `Historical`, `Forecast`, `Manual`, and `Simulated` labels are preserved throughout the interface. It contains no verified historical dataset, no production model accuracy metrics, no external API, and no database. Simulator results and impact estimates are illustrative only; they do not prove price stabilisation or farmer income gains.
+
+### Windows local commands
+```powershell
+npm.cmd install
+npm.cmd run dev
+npm.cmd test
+npm.cmd run build
+npm.cmd run preview
+```
+
+Open the URL printed by Vite. Use **Reset Demo State** before a rehearsal. Refreshing or closing the browser may discard the anonymous React session.
+
+### Reviewer checklist
+- Follow **Market Intelligence → Prediction & Risk → Collective Allocation → Impact Simulator → Advisory Summary**.
+- Confirm that every demo number is labelled as mock or simulated.
+- Run the unit suite and production build before reviewing.
+- Use [DEPLOYMENT.md](DEPLOYMENT.md) for the static Vercel checklist. Deployment remains intentionally unexecuted until separate production approval.
