@@ -7,7 +7,7 @@
 | Vite | `vite`; version TBD | Development/build |
 | TypeScript | `typescript`; version TBD | Typed contracts and calculation engines |
 | Tailwind CSS | `tailwindcss`; version TBD | Stitch tokens and responsive styles |
-| Supabase PostgreSQL + Auth | No package required for MVP; future SDK/version TBD | Approved but unused |
+| Supabase PostgreSQL + Auth | `@supabase/supabase-js`; version TBD by compatible package update | Persistent database, anonymous auth, RLS, RPC |
 | GitHub | Service, no application package | Version control |
 | Vercel | Service, no application package required | Static website hosting |
 

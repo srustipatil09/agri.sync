@@ -300,3 +300,7 @@ All five bodies: `bg-cream text-light-on-surface font-body antialiased`. Shared 
 | advisory_summary/code.html | English/Kannada toggle, coordinated produce/revenue/unallocated cards, group table and limitations |
 
 The screen HTML is a visual prototype, not validated data or working production logic. Required PRD controls absent from the designs are listed in AGENTS.md for approval; do not invent a new screen or style. Replace hardcoded claims and numbers with genuine calculated values or labelled fixtures. Use the existing loading, empty, error, status and table patterns. Keep Kannada optional. Do not copy prototype DOM injection or per-page reset logic into the application.
+
+## Supabase provenance treatment
+
+Database-backed loading must preserve the five-screen layout and existing visual states. Persistent reference and mock records must remain labelled by provenance. Supabase loading/failure states may use the existing alert/banner patterns but must not add a new screen or imply that historical or forecast values are verified or live.

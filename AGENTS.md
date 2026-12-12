@@ -36,3 +36,13 @@
 | C11 | Stitch contains a Live view-state label despite historical/stale data policy; source labels and advisory claims are static | Approve truthful state wording and bind provenance; no claim of live data |
 
 No PRD amendment has been applied. Proposed amendments, if needed, require explicit approval; no claim of 100% resolved design/functional consistency until C01–C11 are addressed. Historical data is the critical blocker. Prototype arithmetic and PRD default revenue figures agree (₹24,20,000 / ₹10,00,000 / ₹25,52,500). No application code, tests or deployment were executed during documentation creation.
+
+## Supabase implementation update
+
+The MVP may now use Supabase PostgreSQL and Anonymous Auth. Supabase is persistent application infrastructure, not a UI redesign or new screen.
+
+- Mock fixtures remain explicitly simulated and must not be presented as verified market observations.
+- Browser code uses only `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`.
+- Service-role credentials are prohibited in browser/Vite configuration.
+- RLS isolates session-owned demand, groups, commitments, recommendations, advisory, and simulator records.
+- Commitment writes use the database RPC functions and remain subject to row locks and capacity checks.

@@ -43,3 +43,9 @@ Market Intelligence → Prediction and Risk → Collective Allocation → Impact
 
 ## Open architecture decisions
 See AGENTS.md audit: missing real dataset, model choices, planning-period mapping, design gaps and dependencies. No implementation before relevant decisions are approved.
+
+## Supabase persistence update
+
+The browser uses `@supabase/supabase-js` with anonymous authentication. PostgreSQL persists planning periods, market periods, historical observations, forecasts, demand estimates, farmer groups, commitments, allocation recommendations, advisory outputs, and simulator runs. RLS limits session-owned writes; public reference data is read-only for authenticated sessions.
+
+Commitment confirmation/cancellation is performed through `confirm_commitment` and `cancel_commitment` RPC functions that validate accessibility, supply, duplicate splits, and remaining market capacity within row locks. The existing deterministic TypeScript engines remain authoritative for UI calculations; Supabase stores inputs and results and enforces database integrity.

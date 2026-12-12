@@ -23,3 +23,11 @@ A — Member 1: Frontend/UI, dashboard and visualization. B — Member 2: Data/A
 - [ ] Hour 21: mandatory test results; hour 22: freeze; hour 23: deployment; hour 24: demo.
 
 Each owner reports completed checklist items, evidence, failures and blockers. Optional work cannot displace mandatory tasks. Actual branch names, package scripts and team identities TBD.
+
+## Supabase persistence track
+
+- [ ] Apply initial migration and seed migration in the target Supabase project.
+- [ ] Complete market, forecast, demand, group, commitment, advisory, and simulator persistence wiring.
+- [ ] Execute RLS, duplicate, capacity, concurrent-overbooking, reset, and browser smoke tests.
+- [ ] Update Vercel environment variables only after local approval.
+- [ ] Do not deploy until the complete local verification gate passes.

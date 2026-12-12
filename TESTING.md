@@ -51,6 +51,16 @@ All cases below are planned, not executed. Use browser manual tests and TypeScri
 ## API and security tests
 No HTTP API, database or auth contracts exist for MVP; endpoint/auth/schema tests not applicable. Test static dataset asset load success, missing/corrupt file, offline/local backup and no external API calls or exposed secrets. Check no private farmer data and no unsafe HTML injection. Do not claim API tests passed when not applicable.
 
+## Supabase verification additions
+
+- Verify anonymous sign-in creates an authenticated session and restores it from browser storage.
+- Verify unauthenticated reads and writes are denied by RLS.
+- Verify demand-estimate writes are owner-scoped and duplicate owner-period-market rows are rejected.
+- Verify direct commitment and commitment-split table writes are denied; confirmation/cancellation must use RPC functions.
+- Verify 40/25/5 tonne capacity transitions and revision/cancellation restoration.
+- Verify simultaneous 25-tonne commitments against one 40-tonne capacity allow exactly one confirmation.
+- Verify seed observations and forecast points carry explicit `Simulated` provenance and do not present mock data as verified historical data.
+
 ## Responsive and design tests
 At <768px, 768–1023px and ≥1024px check drawer/sidebar, chart readability, table overflow, focus, labels, text-based risk and reduced motion. Compare exact Stitch tokens and five layouts; visual conflicts C07/C08 require approval. Check loading/empty/error states and truthful historical vs simulated labels.
 

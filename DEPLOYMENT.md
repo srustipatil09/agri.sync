@@ -25,3 +25,12 @@ Keep a verified local production build and run local preview on the demo device;
 
 ## Post-deployment checks
 No login; no Supabase requests; no exposed keys; real provenance; actual forecast dates; dynamic 100/120 T scenario; shared advisory; responsive layout; three-minute rehearsal. Deployment and tests have not yet been executed.
+
+## Supabase configuration checklist
+
+1. Apply all migrations under `supabase/migrations/` before enabling database-backed operation.
+2. Enable Supabase Anonymous Sign-In.
+3. Set browser-safe `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in local and Vercel environments.
+4. Never configure or expose a Supabase service-role key in Vite or Vercel browser variables.
+5. Re-run RLS, duplicate, and concurrent commitment tests after migration changes.
+6. Verify seed observations and forecast points explicitly carry `Simulated` provenance before demo use.

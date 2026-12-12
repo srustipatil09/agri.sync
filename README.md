@@ -58,3 +58,13 @@ Open the URL printed by Vite. Use **Reset Demo State** before a rehearsal. Refre
 - Confirm that every demo number is labelled as mock or simulated.
 - Run the unit suite and production build before reviewing.
 - Use [DEPLOYMENT.md](DEPLOYMENT.md) for the static Vercel checklist. Deployment remains intentionally unexecuted until separate production approval.
+
+## Supabase persistence
+
+The application uses Supabase Anonymous Auth and PostgreSQL for persistent session data. Browser configuration is provided by `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env.local`; never add a service-role key to browser or Vite variables.
+
+Apply the SQL migrations under [supabase/migrations/](supabase/migrations/) in the Supabase SQL Editor. The frontend remains usable with the explicitly labelled mock fallback when configuration or seed data is unavailable.
+
+Persistent domains include market periods, historical observations, forecasts, demand estimates, farmer groups, commitments, allocation recommendations, advisory outputs, and simulator runs. Row Level Security keeps session-owned records isolated. Commitment confirmation and cancellation use PostgreSQL RPC functions to enforce capacity and prevent double counting.
+
+The approved backend architecture supplement is documented in [PRD_SUPABASE_BACKEND_AMENDMENT.md](PRD_SUPABASE_BACKEND_AMENDMENT.md). [PRD.md](PRD.md) remains unchanged and immutable.
