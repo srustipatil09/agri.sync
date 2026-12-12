@@ -7,6 +7,7 @@ import type {
   MarketCapacity,
   MarketName,
   MismatchStatus,
+  RiskStatus,
   SimulationScenario,
   SimulatorState,
   SupplyDemandBalance,
@@ -19,6 +20,60 @@ export function calculateSupplyDemand(supply: number, demand: number | null, pro
   const gap = supply - demand
   const status: MismatchStatus = gap > 0 ? 'Surplus' : gap < 0 ? 'Shortage' : 'Balanced'
   return { supply, demand, gap, surplus: Math.max(0, gap), shortage: Math.max(0, -gap), status, provenance }
+}
+
+export function validateManualOverride(rawValue: string): { valid: true; value: number } | { valid: false; value: null; error: string } {
+  if (rawValue.trim() === '') {
+    return { valid: false, value: null, error: 'Enter a demand estimate; missing demand is unavailable.' }
+  }
+  const value = Number(rawValue)
+  if (!Number.isFinite(value) || value < 0) {
+    return { valid: false, value: null, error: 'Demand must be a finite, non-negative tonne value.' }
+  }
+  return { valid: true, value }
+}
+
+export function classifyRisk(latestPrice: number, forecastPrices: number[]): RiskStatus {
+  if (!Number.isFinite(latestPrice) || latestPrice <= 0 || forecastPrices.length === 0) {
+    return 'Unavailable'
+  }
+  const validForecasts = forecastPrices.filter((value) => Number.isFinite(value) && value >= 0)
+  if (validForecasts.length !== forecastPrices.length) return 'Unavailable'
+  const maxMovement = validForecasts.reduce(
+    (maximum, price) => Math.max(maximum, Math.abs(((price - latestPrice) / latestPrice) * 100)),
+    0,
+  )
+  if (maxMovement >= 20) return 'High'
+  if (maxMovement >= 10) return 'Moderate'
+  return 'Low'
+}
+
+export function calculateSevenDayTrend(historicalPrices: number[], forecastPrices: number[]): {
+  deltaPercent: number | null
+  direction: 'Rise' | 'Fall' | 'Stable' | 'Unavailable'
+} {
+  if (historicalPrices.length === 0 || forecastPrices.length === 0) {
+    return { deltaPercent: null, direction: 'Unavailable' }
+  }
+  const latest = historicalPrices.at(-1)!
+  if (!Number.isFinite(latest) || latest <= 0) {
+    return { deltaPercent: null, direction: 'Unavailable' }
+  }
+  const averageForecast = forecastPrices.reduce((sum, value) => sum + value, 0) / forecastPrices.length
+  if (!Number.isFinite(averageForecast)) {
+    return { deltaPercent: null, direction: 'Unavailable' }
+  }
+  const deltaPercent = ((averageForecast - latest) / latest) * 100
+  const direction = Math.abs(deltaPercent) < 1 ? 'Stable' : deltaPercent > 0 ? 'Rise' : 'Fall'
+  return { deltaPercent: Number(deltaPercent.toFixed(2)), direction }
+}
+
+export function classifyOversaturation(supply: number, demand: number | null): 'Oversaturated' | 'Shortage alert' | 'Balanced' | 'Unavailable' {
+  const balance = calculateSupplyDemand(supply, demand, 'Manual')
+  if (balance.status === 'Unavailable') return 'Unavailable'
+  if (balance.status === 'Surplus') return 'Oversaturated'
+  if (balance.status === 'Shortage') return 'Shortage alert'
+  return 'Balanced'
 }
 
 export function calculateCapacityUtilization(
@@ -310,6 +365,7 @@ export function buildAdvisory(
   markets: Market[],
   groups: FarmerGroup[],
   allocations: AllocationRecommendation[],
+  risk: RiskStatus = 'Moderate',
 ): AdvisoryOutput[] {
   return groups.map((group) => {
     const recommendation = allocations.find((item) => item.groupId === group.id)!
@@ -326,7 +382,7 @@ export function buildAdvisory(
       transportCostPerKg: group.transportCostPerKg,
       otherSellingCostPerKg: group.otherSellingCostPerKg,
       estimatedNetReturn: recommendation.quantity * 1000 * recommendation.estimatedNetReturnPerKg,
-      risk: 'Moderate',
+      risk,
       status: group.status,
       rationale: recommendation.rationale,
       unresolvedQuantity,

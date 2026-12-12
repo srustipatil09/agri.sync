@@ -6,9 +6,14 @@ import {
   buildAdvisory,
   calculateSimulator,
   calculateSupplyDemand,
+  calculateSevenDayTrend,
+  classifyOversaturation,
+  classifyRisk,
   cancelCommitment,
   confirmCommitment,
+  validateManualOverride,
 } from './utils/calculations'
+import { generateSevenDayForecast } from './utils/forecastEngine'
 
 type ScreenId = 'market' | 'prediction' | 'allocation' | 'simulator' | 'advisory'
 
@@ -55,14 +60,19 @@ export default function App() {
   const [selectedMarket, setSelectedMarket] = useState<MarketName>('Bengaluru')
   const [groups, setGroups] = useState<FarmerGroup[]>(mockGroups.map((group) => ({ ...group })))
   const [commitments, setCommitments] = useState<Commitment[]>([])
-  const [demand, setDemand] = useState(100)
+  const [demand, setDemand] = useState<number | null>(100)
+  const [demandInput, setDemandInput] = useState('100')
+  const [demandError, setDemandError] = useState('')
   const [supply, setSupply] = useState(100)
   const [notice, setNotice] = useState('')
 
   const market = mockMarkets.find((item) => item.name === selectedMarket)!
   const marketRemaining = market.demand.value - market.externalSupply.value
+  const forecast = useMemo(() => generateSevenDayForecast(market), [market])
+  const riskStatus = classifyRisk(market.latestPrice.value, forecast.prices.value)
+  const trend = calculateSevenDayTrend(market.historicalPrices, forecast.prices.value)
   const allocations = useMemo(() => allocateGroups(mockMarkets, groups), [groups])
-  const advisory = useMemo(() => buildAdvisory(mockMarkets, groups, allocations), [groups, allocations])
+  const advisory = useMemo(() => buildAdvisory(mockMarkets, groups, allocations, riskStatus), [groups, allocations, riskStatus])
   const simulatorScenarios = useMemo(() => calculateSimulator({
     participatingSupply: supply,
     resetSupply: 100,
@@ -75,6 +85,8 @@ export default function App() {
     setGroups(mockGroups.map((group) => ({ ...group })))
     setCommitments([])
     setDemand(100)
+    setDemandInput('100')
+    setDemandError('')
     setSupply(100)
     setSelectedMarket('Bengaluru')
     setNotice('Mock demo state reset.')
@@ -133,7 +145,7 @@ export default function App() {
         <div className="max-w-[1152px] mx-auto flex flex-col gap-6">
           <div className="hidden lg:flex items-end justify-between">
             <div><p className="text-sm text-light-outline">Mock operational session</p><h1 className="font-heading text-3xl font-bold">{navItems.find((item) => item.id === active)!.label}</h1></div>
-            <ScreenLabel>Mock fixture</ScreenLabel>
+            <div className="flex gap-2"><ScreenLabel>{riskStatus} mock risk</ScreenLabel><ScreenLabel>Mock fixture</ScreenLabel></div>
           </div>
           {notice && <div className="alert-banner" role="status">{notice}</div>}
 
@@ -161,20 +173,33 @@ export default function App() {
             <>
               <div className="market-tabs">{mockMarkets.map((item) => <button key={item.name} className={`market-tab ${selectedMarket === item.name ? 'market-tab-active' : ''}`} onClick={() => setSelectedMarket(item.name)}>{item.name}</button>)}</div>
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-                <section className="panel xl:col-span-2"><div className="section-heading"><div><ScreenLabel>Forecast</ScreenLabel><h2>Seven-day mock price range</h2></div><strong className="font-mono">₹{market.forecastPrices.value[0].toFixed(2)}–₹{market.forecastPrices.value[6].toFixed(2)}</strong></div><PriceChart values={market.forecastPrices.value} forecast /></section>
-                <section className="panel"><ScreenLabel>Risk</ScreenLabel><h2 className="mt-3">Moderate mock risk</h2><p className="mt-2 text-sm text-light-outline">Illustrative rule: 10–20% movement threshold. Not calibrated.</p></section>
+                <section className="panel xl:col-span-2"><div className="section-heading"><div><ScreenLabel>Forecast</ScreenLabel><h2>Seven-day mock price range</h2></div><strong className="font-mono">₹{forecast.prices.value[0]?.toFixed(2) ?? '—'}–₹{forecast.prices.value[6]?.toFixed(2) ?? '—'}</strong></div><PriceChart values={forecast.prices.value} forecast /><div className="mt-3 overflow-x-auto"><table className="data-table"><thead><tr><th>Date</th><th>Mock price</th><th>Mock arrival</th></tr></thead><tbody>{forecast.points.map((point) => <tr key={point.date}><td>{point.date}</td><td>₹{point.price.value.toFixed(2)} /kg</td><td>{point.arrival.value} T</td></tr>)}</tbody></table></div></section>
+                <section className="panel"><ScreenLabel>Risk</ScreenLabel><h2 className="mt-3">{riskStatus} mock risk</h2><p className="mt-2 text-sm text-light-outline">High ≥20%, Moderate ≥10%, Low below 10%. Illustrative, not calibrated.</p><div className="mt-4 alert-banner"><strong>{trend.direction}</strong><span className="block">{trend.deltaPercent === null ? 'Trend unavailable' : `${trend.deltaPercent}% seven-day average delta`}</span></div></section>
               </div>
               <section className="panel">
                 <div className="section-heading"><div><ScreenLabel>Manual estimate</ScreenLabel><h2>Supply-demand mismatch</h2></div></div>
-                <label className="form-label">Estimated demand (tonnes)<input className="text-input mt-2" type="number" min="0" value={demand} onChange={(event) => setDemand(Math.max(0, Number(event.target.value)))} /></label>
+                <label className="form-label">Estimated demand (tonnes)<input className="text-input mt-2" type="number" min="0" step="0.1" value={demandInput} onChange={(event) => {
+                  const nextInput = event.target.value
+                  setDemandInput(nextInput)
+                  const result = validateManualOverride(nextInput)
+                  if (result.valid) {
+                    setDemand(result.value)
+                    setDemandError('')
+                  } else {
+                    setDemand(null)
+                    setDemandError(result.error)
+                  }
+                }} /></label>
+                {demandError && <p className="mt-2 text-sm text-light-error" role="alert">{demandError}</p>}
                 <div className={`mismatch mt-4 ${mismatch.status === 'Surplus' ? 'mismatch-surplus' : mismatch.status === 'Shortage' ? 'mismatch-shortage' : ''}`}><span>{mismatch.status}</span><strong>{mismatch.status === 'Balanced' ? '0 T' : `${Math.abs(mismatch.gap)} T`}</strong></div>
-                <p className="mt-3 text-sm text-light-outline">Mock gap uses market external supply and fixture arrivals. Arrivals are not verified demand.</p>
+                <p className="mt-3 text-sm text-light-outline">Manual override: {classifyOversaturation(market.externalSupply.value + market.latestArrival.value, demand)}. Arrivals are mock supply indicators, not verified demand.</p>
               </section>
             </>
           )}
 
           {active === 'allocation' && (
             <>
+              <div className="alert-banner"><strong>{riskStatus} mock risk</strong><span className="block">{trend.direction} · {trend.deltaPercent === null ? 'Trend unavailable' : `${trend.deltaPercent}% seven-day average delta`}</span></div>
               <section className="grid grid-cols-1 md:grid-cols-3 gap-4">{mockMarkets.map((item) => <article className="metric-card" key={item.name}><p>{item.name} capacity</p><strong>{item.demand.value - item.externalSupply.value} T</strong><span>Mock remaining capacity</span></article>)}</section>
               <section className="panel overflow-x-auto">
                 <div className="section-heading"><div><ScreenLabel>Simulated allocation</ScreenLabel><h2>Farmer group commitments</h2></div><strong className="font-mono text-sm">100 T participating</strong></div>
@@ -190,6 +215,7 @@ export default function App() {
 
           {active === 'simulator' && (
             <>
+              <div className="alert-banner"><strong>{classifyOversaturation(market.externalSupply.value + market.latestArrival.value, demand)} · {riskStatus} mock risk</strong><span className="block">Dynamic scenario state; no causal price-response model.</span></div>
               <section className="panel"><div className="section-heading"><div><ScreenLabel>Simulated only</ScreenLabel><h2>Participating supply</h2></div><button className="secondary-button" onClick={() => setSupply(100)}>Reset Supply</button></div><label className="form-label">Available supply (tonnes)<input className="text-input mt-2" type="range" min="0" max="150" value={supply} onChange={(event) => setSupply(Number(event.target.value))} /><strong className="font-mono block mt-2">{supply} T</strong></label></section>
               <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {simulatorScenarios.map((scenario) => <article className={`scenario-card ${scenario.name === 'KrishiMitra' ? 'scenario-coordinated' : ''}`} key={scenario.name}><h2>{scenario.name}</h2><strong>₹{Math.round(scenario.netRevenue).toLocaleString('en-IN')}</strong><p>Simulated net revenue</p><div>{scenario.name === 'KrishiMitra' ? `Unallocated: ${scenario.unallocated} T` : `Unsold: ${scenario.unsold} T`}</div></article>)}
@@ -202,7 +228,7 @@ export default function App() {
           {active === 'advisory' && (
             <>
               <section className="grid grid-cols-1 md:grid-cols-3 gap-4"><article className="metric-card"><p>Coordinated produce</p><strong>{supply} T</strong><span>Simulated participating supply</span></article><article className="metric-card"><p>Mock coordinated revenue</p><strong>₹{Math.round(simulatorScenarios.find((scenario) => scenario.name === 'KrishiMitra')?.netRevenue ?? 0).toLocaleString('en-IN')}</strong><span>Illustrative estimate</span></article><article className="metric-card"><p>Unresolved produce</p><strong>{advisory.reduce((sum, item) => sum + item.unresolvedQuantity, 0)} T</strong><span>Pending recommendation</span></article></section>
-              <section className="panel overflow-x-auto"><div className="section-heading"><div><ScreenLabel>Advisory</ScreenLabel><h2>Group recommendation summary</h2></div><span className="text-xs text-light-outline">English template</span></div><table className="data-table"><thead><tr><th>Group</th><th>Commodity</th><th>Quantity</th><th>Market</th><th>Mock price</th><th>Status</th><th>Rationale</th></tr></thead><tbody>{advisory.map((item) => <tr key={item.groupId}><td>{item.groupName}</td><td>{item.commodity}</td><td>{item.quantity} T</td><td>{item.market}</td><td>₹{item.expectedPricePerKg.toFixed(2)} /kg</td><td><span className={item.status === 'Confirmed' ? 'status-confirmed' : 'status-pending'}>{item.status}</span></td><td>{item.rationale}</td></tr>)}</tbody></table></section>
+              <section className="panel overflow-x-auto"><div className="section-heading"><div><ScreenLabel>Advisory</ScreenLabel><h2>Group recommendation summary</h2></div><span className="text-xs text-light-outline">English template</span></div><table className="data-table"><thead><tr><th>Group</th><th>Commodity</th><th>Quantity</th><th>Market</th><th>Mock price</th><th>Risk</th><th>Status</th><th>Rationale</th></tr></thead><tbody>{advisory.map((item) => <tr key={item.groupId}><td>{item.groupName}</td><td>{item.commodity}</td><td>{item.quantity} T</td><td>{item.market}</td><td>₹{item.expectedPricePerKg.toFixed(2)} /kg</td><td>{item.risk}</td><td><span className={item.status === 'Confirmed' ? 'status-confirmed' : 'status-pending'}>{item.status}</span></td><td>{item.rationale}</td></tr>)}</tbody></table></section>
             </>
           )}
 

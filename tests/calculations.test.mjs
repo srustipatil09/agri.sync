@@ -7,7 +7,12 @@ import {
   calculateSupplyDemand,
   cancelCommitment,
   confirmCommitment,
+  classifyRisk,
+  calculateSevenDayTrend,
+  classifyOversaturation,
+  validateManualOverride,
 } from '../src/utils/calculations.ts'
+import { generateSevenDayForecast } from '../src/utils/forecastEngine.ts'
 
 test('supply-demand balance distinguishes surplus, shortage, and balance', () => {
   assert.deepEqual(
@@ -69,4 +74,42 @@ test('coordinated simulator leaves 20 tonnes unallocated at 120 tonnes supply', 
     Object.values(coordinated.marketSplits).reduce((sum, quantity) => sum + quantity, 0),
     100,
   )
+})
+
+test('seven-day forecast produces deterministic price and arrival series', () => {
+  const first = generateSevenDayForecast(mockMarkets[0])
+  const second = generateSevenDayForecast(mockMarkets[0])
+  assert.equal(first.prices.value.length, 7)
+  assert.equal(first.arrivals.value.length, 7)
+  assert.equal(first.points.length, 7)
+  assert.ok(first.arrivals.value.every((value) => value >= 0))
+  assert.deepEqual(first, second)
+  assert.equal(first.prices.provenance, 'Forecast')
+  assert.equal(first.arrivals.provenance, 'Forecast')
+})
+
+test('risk classification follows 20 percent and 10 percent thresholds', () => {
+  assert.equal(classifyRisk(30, [36]), 'High')
+  assert.equal(classifyRisk(30, [33]), 'Moderate')
+  assert.equal(classifyRisk(30, [31]), 'Low')
+  assert.equal(classifyRisk(0, [30]), 'Unavailable')
+  assert.equal(classifyRisk(30, []), 'Unavailable')
+})
+
+test('seven-day trend and oversaturation alerts update from series', () => {
+  const trend = calculateSevenDayTrend([30, 31], [31, 32, 33])
+  assert.equal(trend.direction, 'Rise')
+  assert.equal(trend.deltaPercent, 3.23)
+  assert.equal(classifyOversaturation(120, 100), 'Oversaturated')
+  assert.equal(classifyOversaturation(80, 100), 'Shortage alert')
+  assert.equal(classifyOversaturation(100, 100), 'Balanced')
+  assert.equal(classifyOversaturation(100, null), 'Unavailable')
+})
+
+test('manual override rejects blank, negative, infinite, and accepts finite non-negative input', () => {
+  assert.equal(validateManualOverride('').valid, false)
+  assert.equal(validateManualOverride('-1').valid, false)
+  assert.equal(validateManualOverride('Infinity').valid, false)
+  assert.equal(validateManualOverride('120.5').valid, true)
+  assert.equal(validateManualOverride('120.5').value, 120.5)
 })

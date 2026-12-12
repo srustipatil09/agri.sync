@@ -18,6 +18,7 @@ export interface Market {
   externalSupply: ProvenancedValue<number>
   transportCost: ProvenancedValue<number>
   historicalPrices: number[]
+  historicalArrivals: number[]
   forecastPrices: ProvenancedValue<number[]>
   forecastArrivals: ProvenancedValue<number[]>
 }
