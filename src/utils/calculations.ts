@@ -249,6 +249,54 @@ export function cancelCommitment(
   }
 }
 
+export function reviseCommitment(
+  groups: FarmerGroup[],
+  commitments: Commitment[],
+  markets: Market[],
+  groupId: string,
+  quantity: number,
+  market: MarketName,
+): { groups: FarmerGroup[]; commitments: Commitment[]; ok: boolean; reason?: string } {
+  const group = groups.find((item) => item.id === groupId)
+  if (!group) return { groups, commitments, ok: false, reason: 'Unknown anonymous group.' }
+  if (!Number.isFinite(quantity) || quantity < 0) {
+    return { groups, commitments, ok: false, reason: 'Revision quantity must be non-negative.' }
+  }
+  if (quantity > group.quantity) {
+    return { groups, commitments, ok: false, reason: 'Revision exceeds group supply.' }
+  }
+  if (!group.accessibleMarkets.includes(market)) {
+    return { groups, commitments, ok: false, reason: 'Market is not accessible for this group.' }
+  }
+  return confirmCommitment(groups, commitments, markets, groupId, {
+    groupId,
+    market,
+    quantity,
+    estimatedNetReturnPerKg: 0,
+    rationale: 'Revised commitment.',
+    provenance: 'Simulated',
+    splits: [{ market, quantity }],
+  })
+}
+
+export function validateQuantityConservation(
+  totalSupply: number,
+  allocatedByMarket: Record<MarketName, number>,
+  unallocated: number,
+): { valid: boolean; allocated: number; remainder: number } {
+  const allocated = Object.values(allocatedByMarket).reduce((sum, quantity) => sum + quantity, 0)
+  const remainder = totalSupply - allocated - unallocated
+  return {
+    valid: Number.isFinite(remainder)
+      && remainder === 0
+      && allocated >= 0
+      && unallocated >= 0
+      && allocated <= totalSupply,
+    allocated,
+    remainder,
+  }
+}
+
 function marketSplitsForParticipatingSupply(
   participatingSupply: number,
   groups: FarmerGroup[],

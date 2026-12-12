@@ -11,6 +11,9 @@ import {
   calculateSevenDayTrend,
   classifyOversaturation,
   validateManualOverride,
+  calculateCapacityUtilization,
+  reviseCommitment,
+  validateQuantityConservation,
 } from '../src/utils/calculations.ts'
 import {
   assessForecastFreshness,
@@ -158,4 +161,70 @@ test('anti-leakage forecast consumes only points at or before cutoff', () => {
     () => generateAntiLeakageForecast([20, 21], [40, 41], 3),
     /Invalid historical cutoff/,
   )
+})
+
+test('Bengaluru capacity transitions exactly 40 to 25 to 5 tonnes', () => {
+  const initial = calculateCapacityUtilization(mockMarkets, [])
+  assert.equal(initial.find((item) => item.market === 'Bengaluru').remainingCapacity, 40)
+
+  const initialAllocation = allocateGroups(mockMarkets, mockGroups)
+  const a = initialAllocation.find((item) => item.groupId === 'A')
+  const afterA = confirmCommitment(mockGroups, [], mockMarkets, 'A', a)
+  const capacityAfterA = calculateCapacityUtilization(mockMarkets, afterA.commitments)
+  assert.equal(capacityAfterA.find((item) => item.market === 'Bengaluru').remainingCapacity, 25)
+
+  const allocationAfterA = allocateGroups(mockMarkets, afterA.groups)
+  const b = allocationAfterA.find((item) => item.groupId === 'B')
+  const afterB = confirmCommitment(afterA.groups, afterA.commitments, mockMarkets, 'B', b)
+  const capacityAfterB = calculateCapacityUtilization(mockMarkets, afterB.commitments)
+  assert.equal(capacityAfterB.find((item) => item.market === 'Bengaluru').remainingCapacity, 5)
+})
+
+test('commitment revision and cancellation restore capacity and reject over-capacity', () => {
+  const initialAllocation = allocateGroups(mockMarkets, mockGroups)
+  const a = initialAllocation.find((item) => item.groupId === 'A')
+  const confirmed = confirmCommitment(mockGroups, [], mockMarkets, 'A', a)
+
+  const revised = reviseCommitment(confirmed.groups, confirmed.commitments, mockMarkets, 'A', 10, 'Bengaluru')
+  assert.equal(revised.ok, true)
+  assert.equal(
+    calculateCapacityUtilization(mockMarkets, revised.commitments)
+      .find((item) => item.market === 'Bengaluru').remainingCapacity,
+    30,
+  )
+
+  const overCapacity = reviseCommitment(revised.groups, revised.commitments, mockMarkets, 'A', 41, 'Bengaluru')
+  assert.equal(overCapacity.ok, false)
+
+  const cancelled = cancelCommitment(revised.groups, revised.commitments, 'A')
+  assert.equal(
+    calculateCapacityUtilization(mockMarkets, cancelled.commitments)
+      .find((item) => item.market === 'Bengaluru').remainingCapacity,
+    40,
+  )
+})
+
+test('multi-market split conservation requires allocated plus unallocated to equal supply', () => {
+  const conservation = validateQuantityConservation(
+    100,
+    { Bengaluru: 40, Mysuru: 35, Hubballi: 25 },
+    0,
+  )
+  assert.equal(conservation.valid, true)
+  assert.equal(conservation.allocated, 100)
+  assert.equal(conservation.remainder, 0)
+
+  const partial = validateQuantityConservation(
+    120,
+    { Bengaluru: 40, Mysuru: 35, Hubballi: 25 },
+    20,
+  )
+  assert.equal(partial.valid, true)
+
+  const excessive = validateQuantityConservation(
+    100,
+    { Bengaluru: 50, Mysuru: 40, Hubballi: 30 },
+    0,
+  )
+  assert.equal(excessive.valid, false)
 })

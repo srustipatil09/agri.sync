@@ -9,8 +9,10 @@ import {
   calculateSevenDayTrend,
   classifyOversaturation,
   classifyRisk,
+  calculateCapacityUtilization,
   cancelCommitment,
   confirmCommitment,
+  reviseCommitment,
   validateManualOverride,
 } from './utils/calculations'
 import { generateSevenDayForecast } from './utils/forecastEngine'
@@ -64,6 +66,7 @@ export default function App() {
   const [demandInput, setDemandInput] = useState('100')
   const [demandError, setDemandError] = useState('')
   const [supply, setSupply] = useState(100)
+  const [revisionQuantities, setRevisionQuantities] = useState<Record<string, number>>({})
   const [notice, setNotice] = useState('')
 
   const market = mockMarkets.find((item) => item.name === selectedMarket)!
@@ -72,6 +75,7 @@ export default function App() {
   const riskStatus = classifyRisk(market.latestPrice.value, forecast.prices.value)
   const trend = calculateSevenDayTrend(market.historicalPrices, forecast.prices.value)
   const allocations = useMemo(() => allocateGroups(mockMarkets, groups), [groups])
+  const marketCapacities = useMemo(() => calculateCapacityUtilization(mockMarkets, commitments), [commitments])
   const advisory = useMemo(() => buildAdvisory(mockMarkets, groups, allocations, riskStatus), [groups, allocations, riskStatus])
   const simulatorScenarios = useMemo(() => calculateSimulator({
     participatingSupply: supply,
@@ -88,6 +92,7 @@ export default function App() {
     setDemandInput('100')
     setDemandError('')
     setSupply(100)
+    setRevisionQuantities({})
     setSelectedMarket('Bengaluru')
     setNotice('Mock demo state reset.')
   }
@@ -110,6 +115,21 @@ export default function App() {
     setGroups(result.groups)
     setCommitments(result.commitments)
     setNotice(`Commitment cancelled for ${id}; capacity recalculated.`)
+  }
+
+  function reviseGroup(id: string) {
+    const group = groups.find((item) => item.id === id)
+    const allocation = allocations.find((item) => item.groupId === id)
+    if (!group || !allocation) return
+    const quantity = revisionQuantities[id] ?? allocation.quantity
+    const result = reviseCommitment(groups, commitments, mockMarkets, id, quantity, allocation.market)
+    if (!result.ok) {
+      setNotice(result.reason ?? 'Revision could not be applied.')
+      return
+    }
+    setGroups(result.groups)
+    setCommitments(result.commitments)
+    setNotice(`Group ${id} commitment revised to ${quantity} T in ${allocation.market}.`)
   }
 
   const navigate = (id: ScreenId) => {
@@ -215,14 +235,18 @@ export default function App() {
           {active === 'allocation' && (
             <>
               <div className="alert-banner"><strong>{riskStatus} mock risk</strong><span className="block">{trend.direction} · {trend.deltaPercent === null ? 'Trend unavailable' : `${trend.deltaPercent}% seven-day average delta`}</span></div>
-              <section className="grid grid-cols-1 md:grid-cols-3 gap-4">{mockMarkets.map((item) => <article className="metric-card" key={item.name}><p>{item.name} capacity</p><strong>{item.demand.value - item.externalSupply.value} T</strong><span>Mock remaining capacity</span></article>)}</section>
+              <section className="grid grid-cols-1 md:grid-cols-3 gap-4">{marketCapacities.map((capacity) => <article className="metric-card" key={capacity.market}><p>{capacity.market} capacity</p><strong>{capacity.remainingCapacity} T</strong><span>{capacity.confirmedQuantity} T confirmed · {capacity.utilizationPercent.toFixed(0)}% utilized</span></article>)}</section>
               <section className="panel overflow-x-auto">
                 <div className="section-heading"><div><ScreenLabel>Simulated allocation</ScreenLabel><h2>Farmer group commitments</h2></div><strong className="font-mono text-sm">100 T participating</strong></div>
-                <table className="data-table"><thead><tr><th>Group</th><th>Quantity</th><th>Preference</th><th>Recommendation</th><th>Status</th><th>Action</th></tr></thead><tbody>{allocations.map((allocation) => {
+                <table className="data-table"><thead><tr><th>Group</th><th>Supply</th><th>Preference</th><th>Recommended split</th><th>Headroom</th><th>Status</th><th>Action</th></tr></thead><tbody>{allocations.map((allocation) => {
                   const group = groups.find((item) => item.id === allocation.groupId)!
                   const confirmed = group.status === 'Confirmed'
                   const recommendationText = allocation.splits.map((split) => `${split.quantity} T → ${split.market}`).join(', ')
-                  return <tr key={group.id}><td>{group.name}</td><td>{group.quantity} T</td><td>{group.preferredMarket}</td><td>{recommendationText}</td><td><span className={confirmed ? 'status-confirmed' : 'status-pending'}>{confirmed ? 'Confirmed' : 'Pending'}</span></td><td>{confirmed ? <button className="cancel-button" onClick={() => cancelGroup(group.id)}>Cancel</button> : <button className="confirm-button" disabled={allocation.quantity <= 0} onClick={() => confirmGroup(group.id)}>Confirm</button>}</td></tr>
+                  const headroom = allocation.splits.map((split) => {
+                    const capacity = marketCapacities.find((item) => item.market === split.market)
+                    return `${split.market}: ${capacity?.remainingCapacity ?? 0} T`
+                  }).join(', ')
+                  return <tr key={group.id}><td>{group.name}</td><td>{group.quantity} T</td><td>{group.preferredMarket}</td><td>{recommendationText}</td><td>{headroom}</td><td><span className={confirmed ? 'status-confirmed' : 'status-pending'}>{confirmed ? 'Confirmed' : 'Pending'}</span></td><td>{confirmed ? <div className="flex gap-2 items-center"><input className="text-input" style={{ width: 72 }} type="number" min="0" max={group.quantity} step="0.1" aria-label={`Revise ${group.name} tonnes`} value={revisionQuantities[group.id] ?? allocation.quantity} onChange={(event) => setRevisionQuantities((current) => ({ ...current, [group.id]: Math.max(0, Number(event.target.value)) }))} /><button className="confirm-button" onClick={() => reviseGroup(group.id)}>Revise</button><button className="cancel-button" onClick={() => cancelGroup(group.id)}>Cancel</button></div> : <button className="confirm-button" disabled={allocation.quantity <= 0} onClick={() => confirmGroup(group.id)}>Confirm</button>}</td></tr>
                 })}</tbody></table>
               </section>
             </>
