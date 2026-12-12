@@ -297,6 +297,34 @@ export function validateQuantityConservation(
   }
 }
 
+export function createBaselineSession(
+  baselineGroups: FarmerGroup[],
+): {
+  groups: FarmerGroup[]
+  commitments: Commitment[]
+  demand: number
+  demandInput: string
+  supply: number
+  revisionQuantities: Record<string, number>
+  selectedMarket: MarketName
+} {
+  return {
+    groups: baselineGroups.map((group) => ({
+      ...group,
+      status: 'Pending',
+      confirmedMarket: undefined,
+      confirmedQuantity: undefined,
+      confirmedSplits: undefined,
+    })),
+    commitments: [],
+    demand: 100,
+    demandInput: '100',
+    supply: 100,
+    revisionQuantities: {},
+    selectedMarket: 'Bengaluru',
+  }
+}
+
 function marketSplitsForParticipatingSupply(
   participatingSupply: number,
   groups: FarmerGroup[],
@@ -414,11 +442,15 @@ export function buildAdvisory(
   groups: FarmerGroup[],
   allocations: AllocationRecommendation[],
   risk: RiskStatus = 'Moderate',
+  capacities: MarketCapacity[] = calculateCapacityUtilization(markets, []),
+  mismatchStatus: MismatchStatus = 'Balanced',
 ): AdvisoryOutput[] {
   return groups.map((group) => {
     const recommendation = allocations.find((item) => item.groupId === group.id)!
     const market = markets.find((item) => item.name === recommendation.market)!
     const unresolvedQuantity = Math.max(0, group.quantity - recommendation.quantity)
+    const capacity = capacities.find((item) => item.market === recommendation.market)
+    const statusRationale = `${recommendation.rationale} ${capacity?.remainingCapacity ?? 0} T remaining capacity; mismatch is ${mismatchStatus.toLowerCase()}.`
     return {
       groupId: group.id,
       groupName: group.name,
@@ -432,7 +464,7 @@ export function buildAdvisory(
       estimatedNetReturn: recommendation.quantity * 1000 * recommendation.estimatedNetReturnPerKg,
       risk,
       status: group.status,
-      rationale: recommendation.rationale,
+      rationale: statusRationale,
       unresolvedQuantity,
       limitations: [
         'Mock prices and arrivals; not verified market data.',

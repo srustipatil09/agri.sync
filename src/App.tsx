@@ -13,6 +13,7 @@ import {
   cancelCommitment,
   confirmCommitment,
   reviseCommitment,
+  createBaselineSession,
   validateManualOverride,
 } from './utils/calculations'
 import { generateSevenDayForecast } from './utils/forecastEngine'
@@ -76,7 +77,12 @@ export default function App() {
   const trend = calculateSevenDayTrend(market.historicalPrices, forecast.prices.value)
   const allocations = useMemo(() => allocateGroups(mockMarkets, groups), [groups])
   const marketCapacities = useMemo(() => calculateCapacityUtilization(mockMarkets, commitments), [commitments])
-  const advisory = useMemo(() => buildAdvisory(mockMarkets, groups, allocations, riskStatus), [groups, allocations, riskStatus])
+  const mismatch = calculateSupplyDemand(
+    market.externalSupply.value + market.latestArrival.value,
+    demand,
+    'Manual',
+  )
+  const advisory = useMemo(() => buildAdvisory(mockMarkets, groups, allocations, riskStatus, marketCapacities, mismatch.status), [groups, allocations, riskStatus, marketCapacities, mismatch.status])
   const simulatorScenarios = useMemo(() => calculateSimulator({
     participatingSupply: supply,
     resetSupply: 100,
@@ -86,14 +92,15 @@ export default function App() {
   }, mockMarkets, groups), [supply, groups])
 
   function resetGlobal() {
-    setGroups(mockGroups.map((group) => ({ ...group })))
-    setCommitments([])
-    setDemand(100)
-    setDemandInput('100')
+    const baseline = createBaselineSession(mockGroups)
+    setGroups(baseline.groups)
+    setCommitments(baseline.commitments)
+    setDemand(baseline.demand)
+    setDemandInput(baseline.demandInput)
     setDemandError('')
-    setSupply(100)
-    setRevisionQuantities({})
-    setSelectedMarket('Bengaluru')
+    setSupply(baseline.supply)
+    setRevisionQuantities(baseline.revisionQuantities)
+    setSelectedMarket(baseline.selectedMarket)
     setNotice('Mock demo state reset.')
   }
 
@@ -136,12 +143,6 @@ export default function App() {
     setActive(id)
     setDrawerOpen(false)
   }
-
-  const mismatch = calculateSupplyDemand(
-    market.externalSupply.value + market.latestArrival.value,
-    demand,
-    'Manual',
-  )
 
   return (
     <div className="min-h-screen bg-cream text-light-on-surface font-sans">
@@ -259,7 +260,11 @@ export default function App() {
               <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 {simulatorScenarios.map((scenario) => <article className={`scenario-card ${scenario.name === 'KrishiMitra' ? 'scenario-coordinated' : ''}`} key={scenario.name}><h2>{scenario.name}</h2><strong>₹{Math.round(scenario.netRevenue).toLocaleString('en-IN')}</strong><p>Simulated net revenue</p><div>{scenario.name === 'KrishiMitra' ? `Unallocated: ${scenario.unallocated} T` : `Unsold: ${scenario.unsold} T`}</div></article>)}
               </section>
-              <section className="panel overflow-x-auto"><h2>Dynamic comparison</h2><table className="data-table"><thead><tr><th>Scenario</th><th>Simulated supply</th><th>Unallocated / unsold</th><th>Result</th></tr></thead><tbody>{simulatorScenarios.map((scenario) => <tr key={scenario.name}><td>{scenario.name}</td><td>{supply} T</td><td>{scenario.name === 'KrishiMitra' ? `${scenario.unallocated} T unallocated` : `${scenario.unsold} T unsold`}</td><td>{scenario.surplus === 0 && scenario.shortage === 0 ? 'Balanced' : `${scenario.surplus} T surplus / ${scenario.shortage} T shortage`}</td></tr>)}</tbody></table></section>
+              <section className="panel overflow-x-auto"><div className="section-heading"><div><ScreenLabel>Simulated</ScreenLabel><h2>Baseline-to-scenario comparison</h2></div></div><table className="data-table"><thead><tr><th>Scenario</th><th>Supply</th><th>Surplus</th><th>Shortage</th><th>Fulfilment</th><th>Oversaturation</th><th>Unsold / unallocated</th><th>Net revenue</th><th>Revenue delta</th></tr></thead><tbody>{simulatorScenarios.map((scenario) => {
+                const baselineRevenue = simulatorScenarios[0]?.netRevenue ?? 0
+                const delta = scenario.netRevenue - baselineRevenue
+                return <tr key={scenario.name}><td>{scenario.name}</td><td>{supply} T</td><td>{scenario.surplus} T</td><td>{scenario.shortage} T</td><td>{scenario.fulfilment === null ? 'Unavailable' : `${scenario.fulfilment.toFixed(1)}%`}</td><td>{scenario.oversaturatedMarkets}</td><td>{scenario.name === 'KrishiMitra' ? `${scenario.unallocated} T unallocated` : `${scenario.unsold} T unsold`}</td><td>₹{Math.round(scenario.netRevenue).toLocaleString('en-IN')}</td><td>{delta >= 0 ? '+' : ''}₹{Math.round(delta).toLocaleString('en-IN')}</td></tr>
+              })}</tbody></table></section>
               <div className="alert-banner">Simulation only. No fixed market prices imply actual stabilisation or income gains.</div>
             </>
           )}

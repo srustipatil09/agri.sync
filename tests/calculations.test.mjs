@@ -14,6 +14,8 @@ import {
   calculateCapacityUtilization,
   reviseCommitment,
   validateQuantityConservation,
+  createBaselineSession,
+  buildAdvisory,
 } from '../src/utils/calculations.ts'
 import {
   assessForecastFreshness,
@@ -227,4 +229,40 @@ test('multi-market split conservation requires allocated plus unallocated to equ
     0,
   )
   assert.equal(excessive.valid, false)
+})
+
+test('commitment, simulator, and advisory remain consistent end-to-end', () => {
+  const initialAllocation = allocateGroups(mockMarkets, mockGroups)
+  const a = initialAllocation.find((item) => item.groupId === 'A')
+  const confirmedA = confirmCommitment(mockGroups, [], mockMarkets, 'A', a)
+  const allocationsAfterCommitment = allocateGroups(mockMarkets, confirmedA.groups)
+  const capacities = calculateCapacityUtilization(mockMarkets, confirmedA.commitments)
+  const advisory = buildAdvisory(mockMarkets, confirmedA.groups, allocationsAfterCommitment, 'Moderate', capacities, 'Balanced')
+  const simulator = calculateSimulator({
+    participatingSupply: 120,
+    resetSupply: 100,
+    demand: 230,
+    externalSupplyByMarket: { Bengaluru: 60, Mysuru: 45, Hubballi: 25 },
+    provenance: 'Simulated',
+  }, mockMarkets, confirmedA.groups)
+
+  assert.equal(advisory.find((item) => item.groupId === 'A').status, 'Confirmed')
+  assert.equal(capacities.find((item) => item.market === 'Bengaluru').remainingCapacity, 25)
+  assert.equal(
+    simulator.find((item) => item.name === 'KrishiMitra').unallocated,
+    20,
+  )
+  assert.ok(advisory.every((item) => item.provenance === 'Simulated'))
+})
+
+test('global reset restores demand, supply, commitments, revisions, and market', () => {
+  const baseline = createBaselineSession(mockGroups)
+  assert.deepEqual(baseline.commitments, [])
+  assert.equal(baseline.demand, 100)
+  assert.equal(baseline.demandInput, '100')
+  assert.equal(baseline.supply, 100)
+  assert.deepEqual(baseline.revisionQuantities, {})
+  assert.equal(baseline.selectedMarket, 'Bengaluru')
+  assert.ok(baseline.groups.every((group) => group.status === 'Pending'))
+  assert.ok(baseline.groups.every((group) => group.confirmedMarket === undefined))
 })
