@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { mockFixtureNote, mockGroups, mockMarkets, type FarmerGroup, type MarketName } from './data/mockFixtures'
-import type { Commitment } from './types/domain'
+import type { AllocationSegment, Commitment, Market } from './types/domain'
 import {
   allocateGroups,
   buildAdvisory,
@@ -17,6 +17,21 @@ import {
   validateManualOverride,
 } from './utils/calculations'
 import { generateSevenDayForecast } from './utils/forecastEngine'
+import {
+  ensurePersistentGroups,
+  loadPersistentCommitments,
+  loadPersistentDemandEstimates,
+  loadPersistentMarketObservations,
+  loadPersistentPlanningData,
+  loadPersistentForecastPoints,
+  persistCancelCommitment,
+  persistCommitment,
+  saveDemandEstimate,
+  saveAllocationRecommendations,
+  saveSimulatorRun,
+  saveAdvisory,
+} from './services/krishiMitraRepository'
+import { ensureAnonymousSession } from './lib/supabase'
 
 type ScreenId = 'market' | 'prediction' | 'allocation' | 'simulator' | 'advisory'
 
@@ -81,27 +96,223 @@ export default function App() {
   const [revisionQuantities, setRevisionQuantities] = useState<Record<string, number>>({})
   const [notice, setNotice] = useState('')
   const [workflowExpanded, setWorkflowExpanded] = useState(true)
+  const [marketFixtures, setMarketFixtures] = useState<Market[]>(mockMarkets.map((market) => ({ ...market })))
+  const [planningPeriodId, setPlanningPeriodId] = useState<string | null>(null)
+  const [marketIds, setMarketIds] = useState<Partial<Record<MarketName, string>>>({})
+  const [persistentGroupIds, setPersistentGroupIds] = useState<Partial<Record<string, string>>>({})
+  const [databaseStatus, setDatabaseStatus] = useState<'connecting' | 'persistent' | 'fallback'>('connecting')
+  const [historicalDatabaseCount, setHistoricalDatabaseCount] = useState(0)
+  const [forecastDatabaseCount, setForecastDatabaseCount] = useState(0)
 
-  const market = mockMarkets.find((item) => item.name === selectedMarket)!
+  useEffect(() => {
+    let active = true
+
+    async function initialiseDatabase() {
+      try {
+        const anonymous = await ensureAnonymousSession()
+        if (!anonymous.configured) {
+          if (active) setDatabaseStatus('fallback')
+          return
+        }
+        if (!anonymous.session) throw anonymous.error ?? new Error('Anonymous authentication unavailable.')
+
+        const planning = await loadPersistentPlanningData()
+        if (!planning) throw new Error('No persistent planning period is available.')
+        if (!active) return
+
+        setPlanningPeriodId(planning.period.id)
+        setDatabaseStatus('persistent')
+
+        const nextIds: Partial<Record<MarketName, string>> = {}
+        planning.markets.forEach((market) => {
+          if (market.code === 'bengaluru') nextIds.Bengaluru = market.id
+          if (market.code === 'mysuru') nextIds.Mysuru = market.id
+          if (market.code === 'hubballi') nextIds.Hubballi = market.id
+        })
+        setMarketIds(nextIds)
+
+        let loadedHistoricalRows = 0
+        let loadedForecastRows = 0
+        const nextFixtures = await Promise.all(mockMarkets.map(async (fixture) => {
+          const code = fixture.name === 'Bengaluru' ? 'bengaluru' : fixture.name === 'Mysuru' ? 'mysuru' : 'hubballi'
+          const marketPeriod = planning.marketPeriods.find((period) => {
+            const market = period.markets as { code?: string } | undefined
+            return market?.code === code
+          })
+          const observations = await loadPersistentMarketObservations(code)
+          const forecastPoints = await loadPersistentForecastPoints(code, planning.period.id)
+          loadedHistoricalRows += observations.length
+          loadedForecastRows += forecastPoints.length
+          const historicalPrices = observations
+            .map((observation) => Number(observation.price_per_kg))
+            .filter((value) => Number.isFinite(value) && value > 0)
+          const historicalArrivals = observations
+            .map((observation) => Number(observation.arrival_tonnes))
+            .filter((value) => Number.isFinite(value) && value >= 0)
+
+          const prices = forecastPoints
+            .map((point) => Number(point.price_per_kg))
+            .filter((value) => Number.isFinite(value) && value >= 0)
+          const arrivals = forecastPoints
+            .map((point) => Number(point.arrival_tonnes))
+            .filter((value) => Number.isFinite(value) && value >= 0)
+          const latestObservation = observations.at(-1)
+
+          return {
+            ...fixture,
+            latestPrice: {
+              ...fixture.latestPrice,
+              value: latestObservation?.price_per_kg !== null && latestObservation?.price_per_kg !== undefined
+                ? Number(latestObservation.price_per_kg)
+                : fixture.latestPrice.value,
+            },
+            latestArrival: {
+              ...fixture.latestArrival,
+              value: latestObservation?.arrival_tonnes !== null && latestObservation?.arrival_tonnes !== undefined
+                ? Number(latestObservation.arrival_tonnes)
+                : fixture.latestArrival.value,
+            },
+            demand: {
+              ...fixture.demand,
+              value: marketPeriod ? Number(marketPeriod.demand_tonnes) : fixture.demand.value,
+            },
+            externalSupply: {
+              ...fixture.externalSupply,
+              value: marketPeriod ? Number(marketPeriod.external_supply_tonnes) : fixture.externalSupply.value,
+            },
+            historicalPrices: historicalPrices.length > 0 ? historicalPrices : fixture.historicalPrices,
+            historicalArrivals: historicalArrivals.length > 0 ? historicalArrivals : fixture.historicalArrivals,
+            latestObservationDate: latestObservation?.observed_at
+              ? String(latestObservation.observed_at)
+              : fixture.latestObservationDate,
+            forecastPrices: prices.length === 7
+              ? { provenance: 'Forecast' as const, value: prices, limitation: 'Stored mock forecast - not verified.' }
+              : fixture.forecastPrices,
+            forecastArrivals: arrivals.length === 7
+              ? { provenance: 'Forecast' as const, value: arrivals, limitation: 'Stored mock arrival forecast - not demand.' }
+              : fixture.forecastArrivals,
+          }
+        }))
+
+        if (!active) return
+        setMarketFixtures(nextFixtures)
+        setHistoricalDatabaseCount(loadedHistoricalRows)
+        setForecastDatabaseCount(loadedForecastRows)
+
+        const demandRows = await loadPersistentDemandEstimates(planning.period.id)
+        const bengaluruId = nextIds.Bengaluru
+        const persistedDemand = demandRows.find((row) => row.market_id === bengaluruId)
+        if (persistedDemand) {
+          setDemand(Number(persistedDemand.tonnes))
+          setDemandInput(String(persistedDemand.tonnes))
+        }
+
+        const persistentGroups = await ensurePersistentGroups(planning.period.id)
+        const commitments = await loadPersistentCommitments(planning.period.id)
+        const nextLocalGroups = persistentGroups.map((group) => {
+          const externalKey = String(group.external_key)
+          const preferredCode = (group.preferred_market as { code?: string })?.code
+            ?? (Array.isArray(group.preferred_market) ? group.preferred_market[0]?.code : undefined)
+          const preferredMarket: MarketName = preferredCode === 'mysuru'
+            ? 'Mysuru'
+            : preferredCode === 'hubballi'
+              ? 'Hubballi'
+              : 'Bengaluru'
+          const accessibleMarkets = (group.accessible_markets as Array<{ markets?: { code?: string } }>)
+            .map((entry) => entry.markets?.code)
+          const mappedAccessible = accessibleMarkets.map((code) => code === 'mysuru'
+            ? 'Mysuru'
+            : code === 'hubballi'
+              ? 'Hubballi'
+              : 'Bengaluru')
+          const commitment = commitments.find((item) => item.group_id === group.id)
+          const confirmedSplits: AllocationSegment[] = (commitment?.commitment_splits as Array<{ market_id: string; tonnes: number; markets?: { code?: string } }> | undefined)
+            ?.map((split) => ({
+              market: split.markets?.code === 'mysuru'
+                ? 'Mysuru'
+                : split.markets?.code === 'hubballi'
+                  ? 'Hubballi'
+                  : 'Bengaluru',
+              quantity: Number(split.tonnes),
+            })) ?? []
+          const confirmedMarket: MarketName | undefined = confirmedSplits[0]?.market
+          return {
+            id: externalKey,
+            name: String(group.name),
+            quantity: Number(group.available_tonnes),
+            preferredMarket,
+            accessibleMarkets: Array.from(new Set(mappedAccessible)),
+            sellingDate: '15 Dec 2026',
+            transportCostPerKg: Number(group.transport_cost_per_kg),
+            otherSellingCostPerKg: Number(group.other_selling_cost_per_kg),
+            status: commitment?.status === 'confirmed' ? 'Confirmed' as const : 'Pending' as const,
+            confirmedMarket,
+            confirmedQuantity: confirmedSplits.reduce((sum, split) => sum + split.quantity, 0),
+            confirmedSplits,
+          }
+        })
+        if (!active) return
+        setGroups(nextLocalGroups)
+        setPersistentGroupIds(Object.fromEntries(persistentGroups.map((group) => [String(group.external_key), String(group.id)])))
+      } catch (error) {
+        if (active) {
+          setDatabaseStatus('fallback')
+          setNotice(error instanceof Error ? `Database unavailable; using mock session. ${error.message}` : 'Database unavailable; using mock session.')
+        }
+      }
+    }
+
+    initialiseDatabase()
+    return () => {
+      active = false
+    }
+  }, [])
+
+  const market = marketFixtures.find((item) => item.name === selectedMarket)!
   const marketRemaining = market.demand.value - market.externalSupply.value
   const forecast = useMemo(() => generateSevenDayForecast(market), [market])
   const riskStatus = classifyRisk(market.latestPrice.value, forecast.prices.value)
   const trend = calculateSevenDayTrend(market.historicalPrices, forecast.prices.value)
-  const allocations = useMemo(() => allocateGroups(mockMarkets, groups), [groups])
-  const marketCapacities = useMemo(() => calculateCapacityUtilization(mockMarkets, commitments), [commitments])
+  const allocations = useMemo(() => allocateGroups(marketFixtures, groups), [groups, marketFixtures])
+  const marketCapacities = useMemo(() => calculateCapacityUtilization(marketFixtures, commitments), [commitments, marketFixtures])
   const mismatch = calculateSupplyDemand(
     market.externalSupply.value + market.latestArrival.value,
     demand,
     'Manual',
   )
-  const advisory = useMemo(() => buildAdvisory(mockMarkets, groups, allocations, riskStatus, marketCapacities, mismatch.status), [groups, allocations, riskStatus, marketCapacities, mismatch.status])
+  const advisory = useMemo(() => buildAdvisory(marketFixtures, groups, allocations, riskStatus, marketCapacities, mismatch.status), [groups, allocations, riskStatus, marketCapacities, mismatch.status, marketFixtures])
   const simulatorScenarios = useMemo(() => calculateSimulator({
     participatingSupply: supply,
     resetSupply: 100,
     demand: 230,
     externalSupplyByMarket: { Bengaluru: 60, Mysuru: 45, Hubballi: 25 },
     provenance: 'Simulated',
-  }, mockMarkets, groups), [supply, groups])
+  }, marketFixtures, groups), [supply, groups, marketFixtures])
+
+  useEffect(() => {
+    if (!planningPeriodId) return
+    const timeoutId = window.setTimeout(() => {
+      const allocationRows = allocations.flatMap((allocation) =>
+        allocation.splits
+          .filter((split) => marketIds[split.market])
+          .map((split) => ({
+            groupId: allocation.groupId,
+            marketId: marketIds[split.market]!,
+            tonnes: split.quantity,
+            netReturnPerKg: allocation.estimatedNetReturnPerKg,
+            rationale: allocation.rationale,
+          })),
+      )
+      Promise.all([
+        saveAllocationRecommendations(planningPeriodId, allocationRows),
+        saveAdvisory(planningPeriodId, advisory),
+        saveSimulatorRun(planningPeriodId, supply, simulatorScenarios),
+      ]).catch((error) => {
+        setNotice(error instanceof Error ? `Database save failed: ${error.message}` : 'Database save failed.')
+      })
+    }, 600)
+    return () => window.clearTimeout(timeoutId)
+  }, [planningPeriodId, allocations, advisory, simulatorScenarios, marketIds, supply])
 
   function resetGlobal() {
     const baseline = createBaselineSession(mockGroups)
@@ -113,38 +324,79 @@ export default function App() {
     setSupply(baseline.supply)
     setRevisionQuantities(baseline.revisionQuantities)
     setSelectedMarket(baseline.selectedMarket)
+    setMarketFixtures(mockMarkets.map((market) => ({ ...market })))
     setNotice('Mock demo state reset.')
   }
 
-  function confirmGroup(id: string) {
+  async function confirmGroup(id: string) {
     const allocation = allocations.find((item) => item.groupId === id)
     if (!allocation || allocation.quantity <= 0) return
-    const result = confirmCommitment(groups, commitments, mockMarkets, id, allocation)
+    const result = confirmCommitment(groups, commitments, marketFixtures, id, allocation)
     if (!result.ok) {
       setNotice(result.reason ?? 'Commitment could not be confirmed.')
       return
+    }
+    if (planningPeriodId && persistentGroupIds[id]) {
+      try {
+        await persistCommitment(
+          persistentGroupIds[id]!,
+          planningPeriodId,
+          allocation.splits
+            .filter((split) => marketIds[split.market])
+            .map((split) => ({
+              marketId: marketIds[split.market]!,
+              tonnes: split.quantity,
+            })),
+        )
+      } catch (error) {
+        setNotice(error instanceof Error ? `Database save failed: ${error.message}` : 'Database save failed.')
+        return
+      }
     }
     setGroups(result.groups)
     setCommitments(result.commitments)
     setNotice(`Group ${id} confirmed for ${allocation.quantity} T in ${allocation.market}.`)
   }
 
-  function cancelGroup(id: string) {
+  async function cancelGroup(id: string) {
     const result = cancelCommitment(groups, commitments, id)
+    if (planningPeriodId && persistentGroupIds[id]) {
+      try {
+        await persistCancelCommitment(persistentGroupIds[id]!, planningPeriodId)
+      } catch (error) {
+        setNotice(error instanceof Error ? `Database save failed: ${error.message}` : 'Database save failed.')
+        return
+      }
+    }
     setGroups(result.groups)
     setCommitments(result.commitments)
     setNotice(`Commitment cancelled for ${id}; capacity recalculated.`)
   }
 
-  function reviseGroup(id: string) {
+  async function reviseGroup(id: string) {
     const group = groups.find((item) => item.id === id)
     const allocation = allocations.find((item) => item.groupId === id)
     if (!group || !allocation) return
     const quantity = revisionQuantities[id] ?? allocation.quantity
-    const result = reviseCommitment(groups, commitments, mockMarkets, id, quantity, allocation.market)
+    const result = reviseCommitment(groups, commitments, marketFixtures, id, quantity, allocation.market)
     if (!result.ok) {
       setNotice(result.reason ?? 'Revision could not be applied.')
       return
+    }
+    if (planningPeriodId && persistentGroupIds[id]) {
+      try {
+        await persistCommitment(
+          persistentGroupIds[id]!,
+          planningPeriodId,
+          [{ market: allocation.market, quantity }].filter((split) => marketIds[split.market]).map((split) => ({
+            marketId: marketIds[split.market]!,
+            tonnes: split.quantity,
+          })),
+        )
+      } catch (error) {
+        setNotice(error instanceof Error ? `Database save failed: ${error.message}` : 'Database save failed.')
+        return
+      }
     }
     setGroups(result.groups)
     setCommitments(result.commitments)
@@ -193,13 +445,13 @@ export default function App() {
           </section>
           <div className="hidden lg:flex items-end justify-between">
             <div><p className="text-sm text-light-outline">{screenSubtitles[active]}</p><h1 className="font-heading text-3xl font-bold">{navItems.find((item) => item.id === active)!.label}</h1></div>
-            <div className="flex gap-2"><ScreenLabel>{riskStatus} mock risk</ScreenLabel><ScreenLabel>Mock fixture</ScreenLabel></div>
+            <div className="flex gap-2"><ScreenLabel>{riskStatus} mock risk</ScreenLabel><ScreenLabel>{databaseStatus === 'persistent' ? 'Persistent database' : databaseStatus === 'connecting' ? 'Connecting' : 'Mock fallback'}</ScreenLabel><ScreenLabel>{historicalDatabaseCount > 0 ? `${historicalDatabaseCount} stored observations` : 'Stored observations unavailable'}</ScreenLabel><ScreenLabel>{forecastDatabaseCount > 0 ? `${forecastDatabaseCount} stored forecast points` : 'Stored forecasts unavailable'}</ScreenLabel></div>
           </div>
           {notice && <div className="alert-banner" role="status">{notice}</div>}
 
           {active === 'market' && (
             <>
-              <div className="market-tabs" role="tablist" aria-label="Select mock market">{mockMarkets.map((item) => <button key={item.name} role="tab" aria-selected={selectedMarket === item.name} className={`market-tab ${selectedMarket === item.name ? 'market-tab-active' : ''}`} onClick={() => setSelectedMarket(item.name)}>{item.name}</button>)}</div>
+              <div className="market-tabs" role="tablist" aria-label="Select mock market">{marketFixtures.map((item) => <button key={item.name} role="tab" aria-selected={selectedMarket === item.name} className={`market-tab ${selectedMarket === item.name ? 'market-tab-active' : ''}`} onClick={() => setSelectedMarket(item.name)}>{item.name}</button>)}</div>
               <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <article className="metric-card"><p>Latest mock price</p><strong>₹{market.latestPrice.value.toFixed(2)}<small>/kg</small></strong><span>Illustrative · tomato</span></article>
                 <article className="metric-card"><p>Mock arrivals</p><strong>{market.latestArrival.value} T</strong><span>Operational fixture</span></article>
@@ -212,20 +464,20 @@ export default function App() {
               </section>
               <section className="panel overflow-x-auto">
                 <h2>Mandi comparison</h2>
-                <table className="data-table"><thead><tr><th>Market</th><th>Mock price</th><th>Mock arrivals</th><th>Remaining demand</th></tr></thead><tbody>{mockMarkets.map((item) => <tr key={item.name}><td>{item.name}</td><td>₹{item.latestPrice.value.toFixed(2)} /kg</td><td>{item.latestArrival.value} T</td><td>{item.demand.value - item.externalSupply.value} T</td></tr>)}</tbody></table>
+                <table className="data-table"><thead><tr><th>Market</th><th>Mock price</th><th>Mock arrivals</th><th>Remaining demand</th></tr></thead><tbody>{marketFixtures.map((item) => <tr key={item.name}><td>{item.name}</td><td>₹{item.latestPrice.value.toFixed(2)} /kg</td><td>{item.latestArrival.value} T</td><td>{item.demand.value - item.externalSupply.value} T</td></tr>)}</tbody></table>
               </section>
             </>
           )}
 
           {active === 'prediction' && (
             <>
-              <div className="market-tabs" role="tablist" aria-label="Select forecast market">{mockMarkets.map((item) => <button key={item.name} role="tab" aria-selected={selectedMarket === item.name} className={`market-tab ${selectedMarket === item.name ? 'market-tab-active' : ''}`} onClick={() => setSelectedMarket(item.name)}>{item.name}</button>)}</div>
+              <div className="market-tabs" role="tablist" aria-label="Select forecast market">{marketFixtures.map((item) => <button key={item.name} role="tab" aria-selected={selectedMarket === item.name} className={`market-tab ${selectedMarket === item.name ? 'market-tab-active' : ''}`} onClick={() => setSelectedMarket(item.name)}>{item.name}</button>)}</div>
               <div className="alert-banner"><strong>{forecast.freshness.status} forecast baseline</strong><span className="block">Latest mock observation: {forecast.freshness.latestObservationDate} · {forecast.freshness.ageDays} day(s) old · {forecast.leakageGuard}</span></div>
               <section className="panel overflow-x-auto">
                 <div className="section-heading"><div><ScreenLabel>Historical / Forecast / Manual</ScreenLabel><h2>Market-by-market risk and mismatch</h2></div></div>
                 <table className="data-table">
                   <thead><tr><th>Market</th><th>Mock supply</th><th>Demand</th><th>Gap</th><th>Alert</th><th>7-day trend</th><th>Provenance</th></tr></thead>
-                  <tbody>{mockMarkets.map((item) => {
+                  <tbody>{marketFixtures.map((item) => {
                     const itemForecast = generateSevenDayForecast(item)
                     const itemTrend = calculateSevenDayTrend(item.historicalPrices, itemForecast.prices.value)
                     const itemDemand = selectedMarket === item.name && demand !== null ? demand : item.demand.value
@@ -248,6 +500,10 @@ export default function App() {
                   if (result.valid) {
                     setDemand(result.value)
                     setDemandError('')
+                    if (planningPeriodId && marketIds[selectedMarket]) {
+                      saveDemandEstimate(planningPeriodId, marketIds[selectedMarket]!, result.value)
+                        .catch((error) => setNotice(error instanceof Error ? `Demand save failed: ${error.message}` : 'Demand save failed.'))
+                    }
                   } else {
                     setDemand(null)
                     setDemandError(result.error)
