@@ -19,6 +19,7 @@ import {
 import { generateSevenDayForecast } from './utils/forecastEngine'
 import {
   ensurePersistentGroups,
+  createPersistentFarmerGroup,
   loadPersistentCommitments,
   loadPersistentDemandEstimates,
   loadPersistentMarketObservations,
@@ -33,7 +34,7 @@ import {
 } from './services/krishiMitraRepository'
 import { ensureAnonymousSession } from './lib/supabase'
 
-type ScreenId = 'market' | 'prediction' | 'allocation' | 'simulator' | 'advisory'
+type ScreenId = 'market' | 'prediction' | 'allocation' | 'simulator' | 'advisory' | 'history'
 
 const navItems: { id: ScreenId; label: string; icon: string }[] = [
   { id: 'market', label: 'Market Intelligence', icon: 'M3 3h18v18H3zM7 16l3-4 3 2 4-6' },
@@ -41,6 +42,7 @@ const navItems: { id: ScreenId; label: string; icon: string }[] = [
   { id: 'allocation', label: 'Collective Allocation', icon: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8zm13 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75' },
   { id: 'simulator', label: 'Impact Simulator', icon: 'M3 3h18v18H3zM8 16V9m4 7V5m4 11v-4' },
   { id: 'advisory', label: 'Advisory Summary', icon: 'M14 2H6a2 2 0 0 0-2 2v16h16V8zm0 0v6h6M8 13h8M8 17h8' },
+  { id: 'history', label: 'My Selling History', icon: 'M3 12a9 9 0 1 0 3-6.7M3 3v6h6M12 7v5l3 2' },
 ]
 
 const screenSubtitles: Record<ScreenId, string> = {
@@ -49,6 +51,7 @@ const screenSubtitles: Record<ScreenId, string> = {
   allocation: 'Confirm or revise coordinated tonnes and keep market capacity in bounds.',
   simulator: 'Compare conventional, independent, and coordinated selling scenarios.',
   advisory: 'See the current commitment, market, risk, and unresolved produce for each group.',
+  history: 'Review actual saved commitments and revise or cancel them.',
 }
 
 function Icon({ path, size = 20 }: { path: string; size?: number }) {
@@ -103,6 +106,29 @@ export default function App() {
   const [databaseStatus, setDatabaseStatus] = useState<'connecting' | 'persistent' | 'fallback'>('connecting')
   const [historicalDatabaseCount, setHistoricalDatabaseCount] = useState(0)
   const [forecastDatabaseCount, setForecastDatabaseCount] = useState(0)
+  const [planOpen, setPlanOpen] = useState(false)
+  const [planSaving, setPlanSaving] = useState(false)
+  const [planErrors, setPlanErrors] = useState<Record<string, string>>({})
+  const [planName, setPlanName] = useState('')
+  const [planQuantity, setPlanQuantity] = useState('')
+  const [planSellingDate, setPlanSellingDate] = useState('')
+  const [planPreferredMarket, setPlanPreferredMarket] = useState<MarketName>('Bengaluru')
+  const [planAccessibleMarkets, setPlanAccessibleMarkets] = useState<MarketName[]>(['Bengaluru', 'Mysuru', 'Hubballi'])
+  const [planTransportCost, setPlanTransportCost] = useState('2')
+  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyError, setHistoryError] = useState('')
+  const [historyRows, setHistoryRows] = useState<Array<{
+    commitmentId: string
+    groupId: string
+    groupName: string
+    crop: 'Tomato'
+    market: MarketName
+    marketId: string
+    quantity: number
+    sellingDate: string
+    estimatedNetRevenue: number
+    status: 'confirmed' | 'cancelled'
+  }>>([])
 
   useEffect(() => {
     let active = true
@@ -209,7 +235,14 @@ export default function App() {
 
         const persistentGroups = await ensurePersistentGroups(planning.period.id)
         const commitments = await loadPersistentCommitments(planning.period.id)
-        const nextLocalGroups = persistentGroups.map((group) => {
+        const nextLocalGroups = [...persistentGroups]
+          .sort((a, b) => {
+            const aPlan = String(a.external_key).startsWith('PLAN-')
+            const bPlan = String(b.external_key).startsWith('PLAN-')
+            if (aPlan !== bPlan) return aPlan ? -1 : 1
+            return String(a.created_at ?? '').localeCompare(String(b.created_at ?? ''))
+          })
+          .map((group) => {
           const externalKey = String(group.external_key)
           const preferredCode = (group.preferred_market as { code?: string })?.code
             ?? (Array.isArray(group.preferred_market) ? group.preferred_market[0]?.code : undefined)
@@ -328,6 +361,134 @@ export default function App() {
     setNotice('Mock demo state reset.')
   }
 
+  async function refreshSellingHistory() {
+    if (!planningPeriodId) {
+      setHistoryError(databaseStatus === 'fallback'
+        ? 'Database is unavailable. No saved selling history can be displayed.'
+        : 'Selling history is not available until the planning period loads.')
+      setHistoryRows([])
+      return
+    }
+    setHistoryLoading(true)
+    setHistoryError('')
+    try {
+      const commitments = await loadPersistentCommitments(planningPeriodId)
+      const rows = commitments.flatMap((commitment: any) => {
+        const group = commitment.farmer_groups
+        if (!group) return []
+        return (commitment.commitment_splits ?? []).map((split: any) => {
+          const code = split.markets?.code
+          const market: MarketName = code === 'mysuru'
+            ? 'Mysuru'
+            : code === 'hubballi'
+              ? 'Hubballi'
+              : 'Bengaluru'
+          const marketFixture = marketFixtures.find((item) => item.name === market)
+          const tonnes = Number(split.tonnes)
+          const netPerKg = (marketFixture?.latestPrice.value ?? 0)
+            - Number(group.transport_cost_per_kg ?? 0)
+            - Number(group.other_selling_cost_per_kg ?? 0)
+          return {
+            commitmentId: String(commitment.id),
+            groupId: String(commitment.group_id),
+            groupName: String(group.name),
+            crop: 'Tomato' as const,
+            market,
+            marketId: String(split.market_id),
+            quantity: tonnes,
+            sellingDate: String(group.selling_date),
+            estimatedNetRevenue: tonnes * 1000 * netPerKg,
+            status: commitment.status === 'cancelled' ? 'cancelled' as const : 'confirmed' as const,
+          }
+        })
+      })
+      setHistoryRows(rows)
+    } catch (error) {
+      setHistoryError(error instanceof Error ? error.message : 'Could not load saved selling history.')
+      setHistoryRows([])
+    } finally {
+      setHistoryLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (active === 'history') {
+      refreshSellingHistory()
+    }
+  }, [active, planningPeriodId])
+
+  async function createSellingPlan() {
+    const errors: Record<string, string> = {}
+    const quantity = Number(planQuantity)
+    const transportCost = Number(planTransportCost)
+    if (!planName.trim()) errors.name = 'Farmer group name is required.'
+    if (!Number.isFinite(quantity) || quantity <= 0) errors.quantity = 'Harvest quantity must be greater than zero tonnes.'
+    if (!planSellingDate) errors.sellingDate = 'Selling date is required.'
+    if (planSellingDate && planSellingDate < new Date().toISOString().slice(0, 10)) {
+      errors.sellingDate = 'Selling date cannot be in the past.'
+    }
+    if (planAccessibleMarkets.length === 0) errors.markets = 'Select at least one accessible market.'
+    if (!Number.isFinite(transportCost) || transportCost < 0) errors.transport = 'Transportation cost must be zero or greater.'
+    if (!planningPeriodId || databaseStatus !== 'persistent') {
+      errors.database = 'Supabase is required to save a selling plan.'
+    }
+    setPlanErrors(errors)
+    if (Object.keys(errors).length > 0) return
+    const periodId = planningPeriodId as string
+
+    setPlanSaving(true)
+    try {
+      const preferredMarketId = marketIds[planPreferredMarket]
+      const accessibleMarketIds = planAccessibleMarkets
+        .map((marketName) => marketIds[marketName])
+        .filter((marketId): marketId is string => Boolean(marketId))
+      if (!preferredMarketId || accessibleMarketIds.length !== planAccessibleMarkets.length) {
+        throw new Error('Market records are unavailable. Refresh and try again.')
+      }
+
+      const created = await createPersistentFarmerGroup(periodId, {
+        name: planName,
+        quantity,
+        sellingDate: planSellingDate,
+        preferredMarketId,
+        accessibleMarketIds,
+        transportCostPerKg: transportCost,
+      })
+
+      const newGroup: FarmerGroup = {
+        id: created.externalKey,
+        name: planName.trim(),
+        quantity,
+        preferredMarket: planPreferredMarket,
+        accessibleMarkets: [...planAccessibleMarkets],
+        sellingDate: new Date(`${planSellingDate}T00:00:00`).toLocaleDateString('en-IN', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+        }),
+        transportCostPerKg: transportCost,
+        otherSellingCostPerKg: 0,
+        status: 'Pending',
+      }
+      setGroups((current) => [newGroup, ...current])
+      setPersistentGroupIds((current) => ({ ...current, [created.externalKey]: created.id }))
+      setPlanOpen(false)
+      setPlanName('')
+      setPlanQuantity('')
+      setPlanSellingDate('')
+      setPlanTransportCost('2')
+      setPlanErrors({})
+      setNotice(`Selling plan saved for ${newGroup.name}. Review its recommendation in Collective Allocation.`)
+      setActive('allocation')
+    } catch (error) {
+      setPlanErrors({
+        database: error instanceof Error ? error.message : 'Could not save the selling plan.',
+      })
+    } finally {
+      setPlanSaving(false)
+    }
+  }
+
   async function confirmGroup(id: string) {
     const allocation = allocations.find((item) => item.groupId === id)
     if (!allocation || allocation.quantity <= 0) return
@@ -431,15 +592,15 @@ export default function App() {
         <div className="max-w-[1152px] mx-auto flex flex-col gap-6">
           <section className="panel onboarding-panel" aria-labelledby="workflow-heading">
             <button className="workflow-toggle" aria-expanded={workflowExpanded} aria-controls="workflow-steps" onClick={() => setWorkflowExpanded((expanded) => !expanded)}>
-              <span id="workflow-heading">How KrishiMitra Works (4-Step Workflow)</span>
+              <span id="workflow-heading">Selling Plan Workflow</span>
               <span aria-hidden="true">{workflowExpanded ? '−' : '+'}</span>
             </button>
             {workflowExpanded && (
               <ol id="workflow-steps" className="workflow-grid">
-                <li><strong>1. Compare</strong><span>See market prices and mock arrivals.</span></li>
-                <li><strong>2. Forecast</strong><span>Review seven-day trends and risk.</span></li>
-                <li><strong>3. Coordinate</strong><span>Allocate and confirm group tonnes.</span></li>
-                <li><strong>4. Decide</strong><span>Compare scenarios and review advisory.</span></li>
+                <li><strong>1. Enter Details</strong><span>Create a farmer group selling plan.</span></li>
+                <li><strong>2. Generate</strong><span>Review capacity-constrained recommendations.</span></li>
+                <li><strong>3. Confirm</strong><span>Securely commit tonnes to markets.</span></li>
+                <li><strong>4. View History</strong><span>Revise or cancel saved commitments.</span></li>
               </ol>
             )}
           </section>
@@ -451,6 +612,70 @@ export default function App() {
 
           {active === 'market' && (
             <>
+              <div className="flex justify-end">
+                <button className="confirm-button" style={{ minHeight: 40, padding: '8px 16px' }} onClick={() => setPlanOpen((open) => !open)} aria-expanded={planOpen}>
+                  {planOpen ? 'Close Selling Plan' : '+ Create Selling Plan'}
+                </button>
+              </div>
+              {planOpen && (
+                <section className="panel" aria-labelledby="create-plan-heading">
+                  <div className="section-heading">
+                    <div><ScreenLabel>Enter Details</ScreenLabel><h2 id="create-plan-heading">Create Selling Plan</h2></div>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <label className="form-label">Farmer group name
+                      <input className="text-input mt-2" value={planName} onChange={(event) => setPlanName(event.target.value)} placeholder="e.g. Ramanagara Farmers" />
+                      {planErrors.name && <span className="block mt-1 text-light-error">{planErrors.name}</span>}
+                    </label>
+                    <label className="form-label">Crop
+                      <input className="text-input mt-2" value="Tomato" readOnly aria-readonly="true" />
+                    </label>
+                    <label className="form-label">Harvest quantity (tonnes)
+                      <input className="text-input mt-2" type="number" min="0.1" step="0.1" value={planQuantity} onChange={(event) => setPlanQuantity(event.target.value)} />
+                      {planErrors.quantity && <span className="block mt-1 text-light-error">{planErrors.quantity}</span>}
+                    </label>
+                    <label className="form-label">Selling date
+                      <input className="text-input mt-2" type="date" value={planSellingDate} onChange={(event) => setPlanSellingDate(event.target.value)} />
+                      {planErrors.sellingDate && <span className="block mt-1 text-light-error">{planErrors.sellingDate}</span>}
+                    </label>
+                    <label className="form-label">Preferred market
+                      <select className="text-input mt-2" value={planPreferredMarket} onChange={(event) => setPlanPreferredMarket(event.target.value as MarketName)}>
+                        {(['Bengaluru', 'Mysuru', 'Hubballi'] as MarketName[]).map((marketName) => <option key={marketName}>{marketName}</option>)}
+                      </select>
+                    </label>
+                    <label className="form-label">Transportation cost (₹/kg)
+                      <input className="text-input mt-2" type="number" min="0" step="0.1" value={planTransportCost} onChange={(event) => setPlanTransportCost(event.target.value)} />
+                      {planErrors.transport && <span className="block mt-1 text-light-error">{planErrors.transport}</span>}
+                    </label>
+                  </div>
+                  <fieldset className="mt-4">
+                    <legend className="form-label">Accessible markets</legend>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {(['Bengaluru', 'Mysuru', 'Hubballi'] as MarketName[]).map((marketName) => (
+                        <label key={marketName} className="market-tab">
+                          <input
+                            className="mr-2"
+                            type="checkbox"
+                            checked={planAccessibleMarkets.includes(marketName)}
+                            onChange={(event) => setPlanAccessibleMarkets((current) => event.target.checked
+                              ? [...current, marketName]
+                              : current.filter((item) => item !== marketName))}
+                          />
+                          {marketName}
+                        </label>
+                      ))}
+                    </div>
+                    {planErrors.markets && <p className="mt-2 text-light-error">{planErrors.markets}</p>}
+                  </fieldset>
+                  {planErrors.database && <p className="mt-4 alert-banner text-light-error" role="alert">{planErrors.database}</p>}
+                  <div className="mt-4 flex gap-2">
+                    <button className="confirm-button" style={{ minHeight: 40 }} disabled={planSaving} onClick={createSellingPlan}>
+                      {planSaving ? 'Saving…' : 'Save & Generate Recommendations'}
+                    </button>
+                    <button className="secondary-button" onClick={() => setPlanOpen(false)}>Cancel</button>
+                  </div>
+                </section>
+              )}
               <div className="market-tabs" role="tablist" aria-label="Select mock market">{marketFixtures.map((item) => <button key={item.name} role="tab" aria-selected={selectedMarket === item.name} className={`market-tab ${selectedMarket === item.name ? 'market-tab-active' : ''}`} onClick={() => setSelectedMarket(item.name)}>{item.name}</button>)}</div>
               <section className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <article className="metric-card"><p>Latest mock price</p><strong>₹{market.latestPrice.value.toFixed(2)}<small>/kg</small></strong><span>Illustrative · tomato</span></article>
@@ -557,6 +782,75 @@ export default function App() {
               <section className="grid grid-cols-1 md:grid-cols-3 gap-4"><article className="metric-card"><p>Coordinated produce</p><strong>{supply} T</strong><span>Simulated participating supply</span></article><article className="metric-card"><p>Mock coordinated revenue</p><strong>₹{Math.round(simulatorScenarios.find((scenario) => scenario.name === 'KrishiMitra')?.netRevenue ?? 0).toLocaleString('en-IN')}</strong><span>Illustrative estimate</span></article><article className="metric-card"><p>Unresolved produce</p><strong>{advisory.reduce((sum, item) => sum + item.unresolvedQuantity, 0)} T</strong><span>Pending recommendation</span></article></section>
               <section className="panel overflow-x-auto"><div className="section-heading"><div><ScreenLabel>Advisory</ScreenLabel><h2>Group recommendation summary</h2></div><span className="text-xs text-light-outline">English template</span></div><table className="data-table"><thead><tr><th>Group</th><th>Commodity</th><th>Quantity</th><th>Market</th><th>Mock price</th><th>Risk</th><th>Status</th><th>Rationale</th></tr></thead><tbody>{advisory.map((item) => <tr key={item.groupId}><td>{item.groupName}</td><td>{item.commodity}</td><td>{item.quantity} T</td><td>{item.market}</td><td>₹{item.expectedPricePerKg.toFixed(2)} /kg</td><td>{item.risk}</td><td><span className={item.status === 'Confirmed' ? 'status-confirmed' : 'status-pending'}>{item.status}</span></td><td>{item.rationale}</td></tr>)}</tbody></table></section>
             </>
+          )}
+
+          {active === 'history' && (
+            <section className="panel overflow-x-auto">
+              <div className="section-heading">
+                <div><ScreenLabel>Saved commitments</ScreenLabel><h2>My Selling History</h2></div>
+                <button className="secondary-button" onClick={refreshSellingHistory} disabled={historyLoading}>
+                  {historyLoading ? 'Loading…' : 'Refresh'}
+                </button>
+              </div>
+              {historyLoading && <div className="alert-banner" role="status">Loading saved selling history…</div>}
+              {!historyLoading && historyError && <div className="alert-banner text-light-error" role="alert">Could not load selling history: {historyError}</div>}
+              {!historyLoading && !historyError && historyRows.length === 0 && (
+                <div className="alert-banner" role="status">
+                  No saved commitments yet. Create a selling plan and confirm a recommendation to see history here.
+                </div>
+              )}
+              {!historyLoading && historyRows.length > 0 && (
+                <table className="data-table">
+                  <thead><tr><th>Farmer group</th><th>Crop</th><th>Market</th><th>Committed quantity</th><th>Selling date</th><th>Estimated net revenue</th><th>Status</th><th>Action</th></tr></thead>
+                  <tbody>
+                    {historyRows.map((row) => {
+                      const externalKey = Object.entries(persistentGroupIds).find(([, dbId]) => dbId === row.groupId)?.[0]
+                      const localGroup = externalKey ? groups.find((item) => item.id === externalKey) : undefined
+                      return (
+                        <tr key={`${row.commitmentId}-${row.marketId}`}>
+                          <td>{row.groupName}</td>
+                          <td>{row.crop}</td>
+                          <td>{row.market}</td>
+                          <td>{row.quantity} T</td>
+                          <td>{row.sellingDate}</td>
+                          <td>₹{Math.max(0, Math.round(row.estimatedNetRevenue)).toLocaleString('en-IN')}</td>
+                          <td><span className={row.status === 'confirmed' ? 'status-confirmed' : 'status-pending'}>{row.status === 'confirmed' ? 'Confirmed' : 'Cancelled'}</span></td>
+                          <td>
+                            {row.status === 'confirmed' && externalKey && (
+                              <div className="flex gap-2 items-center">
+                                <input
+                                  className="text-input"
+                                  style={{ width: 72 }}
+                                  type="number"
+                                  min="0.1"
+                                  max={localGroup?.quantity ?? row.quantity}
+                                  step="0.1"
+                                  aria-label={`Revise ${row.groupName} quantity for ${row.market}`}
+                                  value={revisionQuantities[externalKey] ?? row.quantity}
+                                  onChange={(event) => setRevisionQuantities((current) => ({
+                                    ...current,
+                                    [externalKey]: Math.max(0, Number(event.target.value)),
+                                  }))}
+                                />
+                                <button className="confirm-button" onClick={async () => {
+                                  await reviseGroup(externalKey)
+                                  await refreshSellingHistory()
+                                }}>Revise</button>
+                                <button className="cancel-button" onClick={async () => {
+                                  await cancelGroup(externalKey)
+                                  await refreshSellingHistory()
+                                }}>Cancel</button>
+                              </div>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              )}
+              <p className="mt-3 text-xs text-light-outline">Only confirmed, authorized commitments are shown. Mock prices and net revenue are labeled estimates, not verified income.</p>
+            </section>
           )}
 
           <footer className="py-4 text-xs text-light-outline border-t border-light-outline-variant">{mockFixtureNote}</footer>

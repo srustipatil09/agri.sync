@@ -151,6 +151,7 @@ export async function loadPersistentGroups(planningPeriodId: string) {
       transport_cost_per_kg,
       other_selling_cost_per_kg,
       status,
+      created_at,
       preferred_market_id,
       preferred_market:markets!farmer_groups_preferred_market_id_fkey (code),
       accessible_markets:farmer_group_accessible_markets (
@@ -221,6 +222,52 @@ export async function ensurePersistentGroups(planningPeriodId: string) {
   return loadPersistentGroups(planningPeriodId)
 }
 
+export async function createPersistentFarmerGroup(
+  planningPeriodId: string,
+  input: {
+    name: string
+    quantity: number
+    sellingDate: string
+    preferredMarketId: string
+    accessibleMarketIds: string[]
+    transportCostPerKg: number
+  },
+) {
+  if (!supabase) throw new Error('Supabase is not configured.')
+  const { data: session } = await supabase.auth.getSession()
+  if (!session.session) throw new Error('Anonymous session is unavailable.')
+
+  const externalKey = `PLAN-${crypto.randomUUID().slice(0, 8)}`
+  const { data: inserted, error } = await supabase
+    .from('farmer_groups')
+    .insert({
+      owner_id: session.session.user.id,
+      planning_period_id: planningPeriodId,
+      external_key: externalKey,
+      name: input.name.trim(),
+      available_tonnes: input.quantity,
+      preferred_market_id: input.preferredMarketId,
+      selling_date: input.sellingDate,
+      transport_cost_per_kg: input.transportCostPerKg,
+      other_selling_cost_per_kg: 0,
+      status: 'pending',
+    })
+    .select('id')
+    .single()
+
+  if (error) throw error
+
+  const { error: accessError } = await supabase
+    .from('farmer_group_accessible_markets')
+    .insert(input.accessibleMarketIds.map((marketId) => ({
+      group_id: inserted.id,
+      market_id: marketId,
+    })))
+  if (accessError) throw accessError
+
+  return { id: inserted.id, externalKey }
+}
+
 export async function persistCommitment(
   groupId: string,
   planningPeriodId: string,
@@ -260,6 +307,14 @@ export async function loadPersistentCommitments(planningPeriodId: string) {
       status,
       confirmed_at,
       cancelled_at,
+      farmer_groups (
+        id,
+        name,
+        available_tonnes,
+        selling_date,
+        transport_cost_per_kg,
+        other_selling_cost_per_kg
+      ),
       commitment_splits (
         market_id,
         tonnes,
